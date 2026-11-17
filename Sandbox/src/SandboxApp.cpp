@@ -1,17 +1,18 @@
-// SandboxApp.cpp — the demo client (Lessons 2–15).
+// SandboxApp.cpp — the demo client (Lessons 2–16).
 // The engine owns main() (see Core/EntryPoint.h); this file only describes
 // the application: its window spec, its subsystems, and its per-frame hooks.
 //
-// Current state (Lesson 15): three lit cubes on a floor, with shadows,
+// Current state (Lesson 16): three lit cubes on a floor, with shadows,
 // rendered in HDR and post-processed — bloom, exposure, tone mapping
 // (Reinhard / Exponential / ACES), gamma. Key 1 = Blinn-Phong, key 2 = PBR.
 // Key V toggles shadows, B toggles bloom, T cycles the tone-map operator,
 // [ and ] step exposure ∓0.25 EV.
 //
-// Lesson 15: the cubes are no longer procedural — they are loaded from
-// assets/models/cube.obj through the AssetManager (VFS logical paths),
-// and a checkerboard texture loads ASYNCHRONOUSLY onto the gold cube.
-// Edit cube.obj while the app runs: the watcher hot-reloads the mesh.
+// Lesson 16: the floor and the three cubes are no longer hand-rolled draw
+// calls — they are ENTITIES in a Scene (name + transform + mesh renderer),
+// parented under a slowly rotating "CubeGroup". The three render passes
+// just ask the Scene to draw itself. Edit cube.obj or floor.obj while the
+// app runs: the watcher hot-reloads the mesh.
 
 #include "Pink/Core/EntryPoint.h" // pulls in Application + Log + main()
 
@@ -22,8 +23,6 @@
 #include "Pink/Renderer/Mesh.h"
 #include "Pink/Renderer/Renderer.h"
 #include "Pink/Renderer/Shader.h"
-#include "Pink/Renderer/Buffer.h"
-#include "Pink/Renderer/VertexArray.h"
 #include "Pink/Renderer/Texture.h"
 #include "Pink/Renderer/Camera.h"
 #include "Pink/Renderer/Light.h"
@@ -31,29 +30,14 @@
 #include "Pink/Renderer/LightManager.h"
 #include "Pink/Renderer/ShadowMap.h"
 #include "Pink/Renderer/PostProcess.h"
+#include "Pink/Scene/Scene.h"
+#include "Pink/Scene/Components.h"
 #include "Pink/Memory/MemoryService.h"
 
 #include <algorithm> // std::clamp
 #include <cmath>
 #include <filesystem>
 #include <string>
-#include <vector>
-
-namespace {
-
-// Normal matrix, Lesson-12 shortcut: translation-zeroed model matrix.
-// Correct for rotation-only and uniform-scale models — for uniform scale s
-// the true inverse-transpose equals the 3x3 block divided by s*s (derived in
-// the lesson). Non-uniform scale needs the REAL inverse-transpose: that's
-// the build task, via Lesson-5's Mat4::Inverse.
-Pink::Mat4 MakeNormalMatrix(const Pink::Mat4& model)
-{
-    Pink::Mat4 n = model;
-    n(0, 3) = n(1, 3) = n(2, 3) = 0.0f;
-    return n;
-}
-
-} // namespace
 
 class SandboxApp : public Pink::Application
 {
@@ -65,7 +49,7 @@ public:
         // it. "assets" is the logical root; the physical root is the
         // Sandbox asset directory (relative to the project root, i.e.
         // run the exe from the repo root, as the README instructs).
-        VirtualFileSystem::Mount("assets", "Sandbox/assets");
+        Pink::VirtualFileSystem::Mount("assets", "Sandbox/assets");
 
         AddSubsystem<Pink::MemoryService>();
         m_Lights = &AddSubsystem<Pink::LightManager>();
@@ -120,36 +104,29 @@ protected:
                     PM_CORE_ERROR("Sandbox: async texture load failed — gold cube stays flat");
                     return;
                 }
-                // m_Materials[2] is the gold cube (built below); the
+                // Lesson 16: materials now live in components. The gold
+                // cube's entity handle was stored at build time; the
                 // callback runs on the main thread during OnUpdate, so
-                // touching the material here is safe.
-                m_Materials[2].AlbedoMap = tex->GetTexture();
-                PM_INFO("Sandbox: checker texture arrived ({}x{}), applied to gold cube",
-                        tex->GetWidth(), tex->GetHeight());
+                // touching the component here is safe.
+                if (m_GoldCube.IsValid())
+                {
+                    auto& gold = m_Scene.GetRegistry().GetComponent<MeshRendererComponent>(m_GoldCube);
+                    gold.Surface.AlbedoMap = tex->GetTexture();
+                    PM_INFO("Sandbox: checker texture arrived ({}x{}), applied to gold cube",
+                            tex->GetWidth(), tex->GetHeight());
+                }
             });
 
-        // --- Lesson 13: the floor (shadow receiver) -------------------------
-        // A 20x20 plane at y = -0.5 (the cubes' bottom faces sit exactly on
-        // it). Same pos3/normal3/uv2 layout, so it shares the depth shaders
-        // and the lighting shaders with the cubes. Normal is +Y everywhere.
-        float floorVerts[4 * 8] = {
-            -10.0f, -0.5f, -10.0f,   0.0f, 1.0f, 0.0f,   0.0f, 0.0f,
-             10.0f, -0.5f, -10.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.0f,
-             10.0f, -0.5f,  10.0f,   0.0f, 1.0f, 0.0f,   1.0f, 1.0f,
-            -10.0f, -0.5f,  10.0f,   0.0f, 1.0f, 0.0f,   0.0f, 1.0f,
-        };
-        BufferLayout layout = {
-            { ShaderDataType::Float3, "a_Position" },
-            { ShaderDataType::Float3, "a_Normal" },
-            { ShaderDataType::Float2, "a_TexCoord" }
-        }; // same pos3/normal3/uv2 layout the OBJ loader produces
-        m_FloorVertexBuffer = VertexBuffer::Create(floorVerts, sizeof(floorVerts));
-        m_FloorVertexBuffer->SetLayout(layout);
-        m_FloorVertexArray = VertexArray::Create();
-        m_FloorVertexArray->AddVertexBuffer(m_FloorVertexBuffer);
-        uint32_t floorIndices[6] = { 0, 1, 2, 2, 3, 0 };
-        m_FloorIndexBuffer = IndexBuffer::Create(floorIndices, 6);
-        m_FloorVertexArray->SetIndexBuffer(m_FloorIndexBuffer);
+        // --- Lesson 16: the floor, now a real asset ------------------------
+        // Same 20x20 plane at y = -0.5, now loaded from floor.obj instead
+        // of hand-built in code. 4 verts / 6 indices after the loader's
+        // dedup — and note the winding: the OBJ file uses the CORRECT
+        // +Y-outward winding, unlike the old procedural floor (which only
+        // rendered because face culling is off).
+        m_FloorMesh = m_Assets->Load<Mesh>("assets/models/floor.obj");
+        PM_CORE_ASSERT(m_FloorMesh, "Sandbox: failed to load assets/models/floor.obj");
+        PM_CORE_ASSERT(m_FloorMesh->GetVertexCount() == 4 && m_FloorMesh->GetIndexCount() == 6,
+                       "Sandbox: floor.obj should dedupe to 4 verts / 6 indices");
 
         // The two lighting shaders. Key 1 = Phong, key 2 = PBR.
         // Lesson 15: paths resolve through the VFS — the same logical
@@ -196,11 +173,46 @@ protected:
         cool.Range = 12.0f;
         m_Lights->AddPointLight(cool);
 
-        // --- Lesson 12: the three materials --------------------------------
-        m_Materials.push_back({ Vec3{ 0.80f, 0.05f, 0.05f }, 0.0f, 0.35f }); // red plastic
-        m_Materials.push_back({ Vec3{ 0.70f, 0.72f, 0.75f }, 1.0f, 0.40f }); // brushed steel
-        m_Materials.push_back({ Vec3(1.00f, 0.71f, 0.29f) , 1.0f, 0.25f }); // gold
-        m_FloorMaterial = { Vec3{ 0.5f, 0.5f, 0.5f }, 0.0f, 0.9f };          // matte gray floor
+        // --- Lesson 12: the three materials (now owned by components) -----
+        // Same values as before — they just live in MeshRendererComponents
+        // now instead of a Sandbox-side vector. Fully initialized (AO and
+        // AlbedoMap spelled out) so -Wmissing-field-initializers stays quiet.
+        Material redPlastic{ Vec3{ 0.80f, 0.05f, 0.05f }, 0.0f, 0.35f, 1.0f, nullptr };
+        Material brushedSteel{ Vec3{ 0.70f, 0.72f, 0.75f }, 1.0f, 0.40f, 1.0f, nullptr };
+        Material gold{ Vec3(1.00f, 0.71f, 0.29f), 1.0f, 0.25f, 1.0f, nullptr };
+        Material matteGray{ Vec3{ 0.5f, 0.5f, 0.5f }, 0.0f, 0.9f, 1.0f, nullptr }; // floor
+
+        // --- Lesson 16: the scene -------------------------------------------
+        // The floor and the three cubes become ENTITIES. The group entity
+        // has no mesh — it is pure structure: it exists only to parent the
+        // cubes, and its slow spin carries them around the origin. That is
+        // the hierarchy doing visible work: one rotation, three cubes move.
+        Entity cubeGroup = m_Scene.CreateEntity("CubeGroup");
+        m_Scene.GetRegistry().AddComponent<SpinComponent>(
+            cubeGroup, SpinComponent{ Vec3{ 0.0f, 1.0f, 0.0f }, 0.15f });
+
+        Entity floor = m_Scene.CreateEntity("Floor");
+        m_Scene.GetRegistry().AddComponent<MeshRendererComponent>(
+            floor, MeshRendererComponent{ m_FloorMesh, matteGray });
+
+        const Material cubeMaterials[3] = { redPlastic, brushedSteel, gold };
+        const char* cubeNames[3] = { "Red Cube", "Steel Cube", "Gold Cube" };
+        const float xs[3] = { -2.2f, 0.0f, 2.2f };
+        for (int i = 0; i < 3; ++i)
+        {
+            Entity cube = m_Scene.CreateEntity(cubeNames[i]);
+            auto& transform = m_Scene.GetRegistry().GetComponent<TransformComponent>(cube);
+            transform.Local.Position = Vec3{ xs[i], 0.0f, 0.0f };
+            m_Scene.GetRegistry().AddComponent<MeshRendererComponent>(
+                cube, MeshRendererComponent{ m_CubeMesh, cubeMaterials[i] });
+            // Each cube also spins on its own axis (local rotation) while
+            // the group carries it around — two systems, one hierarchy.
+            m_Scene.GetRegistry().AddComponent<SpinComponent>(
+                cube, SpinComponent{ Vec3{ 0.0f, 1.0f, 0.0f }, 0.5f });
+            m_Scene.SetParent(cube, cubeGroup);
+            if (i == 2)
+                m_GoldCube = cube; // the async texture callback needs this
+        }
 
         // Lesson 14: the post chain owns the HDR target from here on.
         m_PostProcess->Init(1280, 720);
@@ -275,7 +287,12 @@ protected:
         m_Distance = std::clamp(m_Distance - scrollY * 0.5f, 1.5f, 20.0f);
 
         AimCamera();
-        m_Time += deltaTime;
+
+        // Lesson 16: step the scene — the spin system rotates the cubes
+        // and the group, then world matrices propagate down the hierarchy.
+        // This replaces the old m_Time bookkeeping (the angle no longer
+        // lives in the Sandbox at all).
+        m_Scene.Update(deltaTime);
 
         // Hot reload: both lighting shaders (Lesson 8 pattern) + the two
         // post shaders, via the PostProcess subsystem (Lesson 14).
@@ -298,7 +315,7 @@ protected:
         m_DirShadow.BeginDepthPass();
         m_DepthShader->Bind();
         m_DepthShader->SetMat4("u_LightSpaceMatrix", m_DirShadow.GetLightSpaceMatrix());
-        RenderScene(m_DepthShader, true);
+        m_Scene.Render(m_DepthShader, true);
         m_DirShadow.EndDepthPass();
 
         // --- Pass 2: point depth (6 cubemap faces) --------------------------
@@ -312,7 +329,7 @@ protected:
             m_DepthCubeShader->SetMat4("u_LightSpaceMatrix", m_PointShadow.GetLightSpaceMatrix(face));
             m_DepthCubeShader->SetFloat3("u_LightPos", m_WarmLightPos);
             m_DepthCubeShader->SetFloat("u_FarPlane", m_PointShadow.GetFarPlane());
-            RenderScene(m_DepthCubeShader, true);
+            m_Scene.Render(m_DepthCubeShader, true);
             m_PointShadow.EndDepthPass();
         }
 
@@ -345,7 +362,9 @@ protected:
             m_PointShadow.BindDepthTexture(3);
         }
 
-        RenderScene(shader, false);
+        // Lesson 16: one call draws the whole scene — floor, group, cubes.
+        // The Scene sets u_Model / u_NormalMatrix / material per entity.
+        m_Scene.Render(shader, false);
         m_PostProcess->EndScenePass();
 
         // --- Pass 4: post — bloom + tone map + gamma, to the screen --------
@@ -362,40 +381,6 @@ protected:
     }
 
 private:
-    // One scene, three passes. depthPass = true: only u_Model is set (depth
-    // shaders don't take normals or materials). depthPass = false: full
-    // lighting uniforms + material per object.
-    void RenderScene(const Pink::Ref<Pink::Shader>& shader, bool depthPass)
-    {
-        using namespace Pink;
-
-        // Floor first (identity model), then the three spinning cubes.
-        {
-            Mat4 model = Mat4::Identity();
-            shader->SetMat4("u_Model", model);
-            if (!depthPass)
-            {
-                shader->SetMat4("u_NormalMatrix", MakeNormalMatrix(model));
-                m_FloorMaterial.Bind(*shader);
-            }
-            Renderer::Submit(shader, m_FloorVertexArray);
-        }
-
-        const float xs[3] = { -2.2f, 0.0f, 2.2f };
-        for (int i = 0; i < 3; ++i)
-        {
-            Mat4 model = Translate(Vec3{ xs[i], 0.0f, 0.0f })
-                       * Rotate(m_Time * 0.5f, Vec3{ 0.0f, 1.0f, 0.0f });
-            shader->SetMat4("u_Model", model);
-            if (!depthPass)
-            {
-                shader->SetMat4("u_NormalMatrix", MakeNormalMatrix(model));
-                m_Materials[i].Bind(*shader);
-            }
-            Renderer::Submit(shader, m_CubeMesh->GetVertexArray());
-        }
-    }
-
     void AimCamera()
     {
         using namespace Pink;
@@ -426,16 +411,17 @@ private:
     Pink::Ref<Pink::Shader> m_ActiveShader;
     Pink::Ref<Pink::Shader> m_DepthShader;
     Pink::Ref<Pink::Shader> m_DepthCubeShader;
-    Pink::Ref<Pink::Mesh> m_CubeMesh; // Lesson 15: loaded from cube.obj
-    Pink::Ref<Pink::VertexBuffer> m_FloorVertexBuffer;
-    Pink::Ref<Pink::IndexBuffer> m_FloorIndexBuffer;
-    Pink::Ref<Pink::VertexArray> m_FloorVertexArray;
+    Pink::Ref<Pink::Mesh> m_CubeMesh;  // Lesson 15: loaded from cube.obj
+    Pink::Ref<Pink::Mesh> m_FloorMesh; // Lesson 16: loaded from floor.obj
+
+    // Lesson 16: the world. The Scene owns every entity; the Sandbox keeps
+    // only the gold cube's handle (the async texture callback needs it).
+    Pink::Scene m_Scene;
+    Pink::Entity m_GoldCube; // null until OnStart builds the scene
 
     Pink::LightManager* m_Lights = nullptr; // owned by the Application (subsystem)
     Pink::PostProcess* m_PostProcess = nullptr; // Lesson 14 (subsystem)
     Pink::AssetManager* m_Assets = nullptr; // Lesson 15 (subsystem)
-    std::vector<Pink::Material> m_Materials;
-    Pink::Material m_FloorMaterial;
 
     // Lesson 13: the shadow maps.
     Pink::DirectionalShadowMap m_DirShadow{ 2048 };
@@ -455,7 +441,6 @@ private:
 
     bool m_Dragging = false;
     float m_LastMouseX = 0.0f, m_LastMouseY = 0.0f;
-    float m_Time = 0.0f;
 
     // Hot-reload bookkeeping (Lesson 8), one set per lighting shader.
     std::string m_PhongPath, m_PBRPath;
