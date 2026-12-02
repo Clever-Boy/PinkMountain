@@ -18,8 +18,32 @@ target_include_directories(glad PUBLIC vendor/glad/include)
 add_library(stb STATIC vendor/stb/stb_image.cpp)
 target_include_directories(stb PUBLIC vendor/stb)
 
+# Dear ImGui (Lesson 17): the repo ships no CMake target, so we build the
+# static lib ourselves from the core files + the two backends we use.
+# Backends are used UNMODIFIED (see ImGuiLayer.cpp) — do not copy them into
+# our tree and edit them, or upgrading ImGui becomes a merge.
+#   imgui_impl_glfw.cpp    — platform backend (input, windowing, timing)
+#   imgui_impl_opengl3.cpp — renderer backend (ImDrawData -> GL calls)
+# IMGUI_IMPL_OPENGL_LOADER_GLAD tells the OpenGL3 backend to use our
+# vendored glad loader (Lesson 7) instead of its own GL header dance.
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_demo.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(imgui PUBLIC
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+)
+target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_LOADER_GLAD)
+target_link_libraries(imgui PUBLIC glfw glad)
+
 target_link_libraries(Pink
-    PUBLIC spdlog::spdlog
+    PUBLIC spdlog::spdlog imgui
     PRIVATE glfw glad stb
 )
 

@@ -177,6 +177,12 @@ void OpenGLFramebuffer::BindColorAttachment(uint32_t index, uint32_t slot) const
     glBindTexture(GL_TEXTURE_2D, m_ColorTextureIDs[index]);
 }
 
+uint64_t OpenGLFramebuffer::GetColorAttachmentRendererID(uint32_t index) const
+{
+    PM_CORE_ASSERT(index < m_ColorTextureIDs.size(), "Color attachment index out of range");
+    return m_ColorTextureIDs[index]; // GLuint widens to uint64_t — ImGui casts it back
+}
+
 void OpenGLFramebuffer::BindDepthTexture(uint32_t slot) const
 {
     PM_CORE_ASSERT(m_DepthTextureID != 0, "BindDepthTexture with no depth attachment");

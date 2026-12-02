@@ -63,6 +63,20 @@ public:
     void SetBloomEnabled(bool enabled) { m_BloomEnabled = enabled; }
     bool IsBloomEnabled() const { return m_BloomEnabled; }
     void SetBloomStrength(float strength) { m_BloomStrength = strength; }
+    float GetBloomStrength() const { return m_BloomStrength; } // NEW (Lesson 17): the panel needs the round-trip
+
+    // NEW (Lesson 17): editor mode. When enabled, Execute() composites
+    // into m_DisplayFramebuffer (an LDR RGBA8 texture) instead of the
+    // screen, and the ImGui viewport panel shows that texture. The screen
+    // then shows ONLY the editor UI — the game view has become a panel,
+    // which is exactly how Unreal/Unity/Godot editors work. When disabled,
+    // the old behaviour is untouched (composite straight to the screen).
+    void SetEditorMode(bool enabled) { m_EditorMode = enabled; }
+    bool IsEditorMode() const { return m_EditorMode; }
+    // The tone-mapped LDR image, as a backend-native texture handle
+    // (GLuint for OpenGL) for ImGui::Image. 0 when editor mode is off or
+    // Init() hasn't run — the viewport panel treats 0 as "nothing to show".
+    uint64_t GetDisplayTextureID() const;
 
     int GetInitPriority() const override { return 200; }
 
@@ -72,6 +86,8 @@ private:
 private:
     Ref<Framebuffer> m_HDRFramebuffer; // 2x RGBA16F (scene + bright) + depth
     Ref<Framebuffer> m_PingPong[2];    // half-res RGBA16F, no depth
+    Ref<Framebuffer> m_DisplayFramebuffer; // NEW (Lesson 17): LDR RGBA8 target for the editor viewport
+    bool m_EditorMode = false;             // NEW (Lesson 17): composite into the display target, not the screen
     Ref<Shader> m_BlurShader;
     Ref<Shader> m_CompositeShader;
     Ref<VertexArray> m_QuadVertexArray;

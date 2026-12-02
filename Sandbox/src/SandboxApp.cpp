@@ -1,18 +1,21 @@
-// SandboxApp.cpp — the demo client (Lessons 2–16).
+// SandboxApp.cpp — the demo client (Lessons 2–18).
 // The engine owns main() (see Core/EntryPoint.h); this file only describes
 // the application: its window spec, its subsystems, and its per-frame hooks.
 //
-// Current state (Lesson 16): three lit cubes on a floor, with shadows,
-// rendered in HDR and post-processed — bloom, exposure, tone mapping
-// (Reinhard / Exponential / ACES), gamma. Key 1 = Blinn-Phong, key 2 = PBR.
-// Key V toggles shadows, B toggles bloom, T cycles the tone-map operator,
-// [ and ] step exposure ∓0.25 EV.
+// Current state (Lesson 18): the three cubes are now PHYSICS BODIES —
+// they fall from the sky, bounce on the floor (restitution 0.4), and
+// settle, all on the fixed 60 Hz tick. Space pops the gold cube,
+// R resets the drop. The editor's Inspector shows live velocity.
+// Key 1 = Blinn-Phong, key 2 = PBR. Key V toggles shadows, B toggles bloom,
+// T cycles the tone-map operator, [ and ] step exposure ∓0.25 EV.
+// (The keys still work — but the Post panel does the same job with sliders.
+// The editor is the point: keys are a demo, sliders are a tool.)
 //
-// Lesson 16: the floor and the three cubes are no longer hand-rolled draw
-// calls — they are ENTITIES in a Scene (name + transform + mesh renderer),
-// parented under a slowly rotating "CubeGroup". The three render passes
-// just ask the Scene to draw itself. Edit cube.obj or floor.obj while the
-// app runs: the watcher hot-reloads the mesh.
+// Lesson 16's spinning CubeGroup is RETIRED today, on purpose: a
+// rigidbody must be a root entity (physics writes world positions into
+// Local.Position, and a parented entity's local position means something
+// else — see PhysicsSystem.h). The hierarchy still exists — SetParent
+// still works for non-physics entities — but the cubes are free bodies now.
 
 #include "Pink/Core/EntryPoint.h" // pulls in Application + Log + main()
 
@@ -30,12 +33,20 @@
 #include "Pink/Renderer/LightManager.h"
 #include "Pink/Renderer/ShadowMap.h"
 #include "Pink/Renderer/PostProcess.h"
+#include "Pink/ImGui/ImGuiLayer.h"
 #include "Pink/Scene/Scene.h"
 #include "Pink/Scene/Components.h"
+#include "Pink/Physics/PhysicsSystem.h"
+#include "Pink/Physics/PhysicsComponents.h"
 #include "Pink/Memory/MemoryService.h"
+
+#include <imgui.h> // Lesson 17: the panels below are client code — the engine
+                   // exposes imgui.h via its PUBLIC link (see Pink/CMakeLists.txt)
 
 #include <algorithm> // std::clamp
 #include <cmath>
+#include <cstdio> // std::snprintf (inspector name buffer)
+#include <cstring> // std::strncpy (same)
 #include <filesystem>
 #include <string>
 
@@ -55,6 +66,16 @@ public:
         m_Lights = &AddSubsystem<Pink::LightManager>();
         m_PostProcess = &AddSubsystem<Pink::PostProcess>();
         m_Assets = &AddSubsystem<Pink::AssetManager>();
+        // Lesson 18: physics. SetScene hands over the world the system
+        // steps — the Scene is owned by the Sandbox (Lesson 16), so the
+        // pointer is valid for the app's whole lifetime. Must happen
+        // before Run(): PhysicsSystem::OnInit asserts the scene is set.
+        m_Physics = &AddSubsystem<Pink::PhysicsSystem>();
+        m_Physics->SetScene(&m_Scene);
+        // Lesson 17: the UI layer. Priority 300 (last in, first out) —
+        // its init is lazy anyway (see ImGuiLayer.h), so the priority only
+        // orders its shutdown relative to the other subsystems.
+        m_ImGuiLayer = &AddSubsystem<Pink::ImGuiLayer>();
     }
 
 protected:
@@ -182,40 +203,60 @@ protected:
         Material gold{ Vec3(1.00f, 0.71f, 0.29f), 1.0f, 0.25f, 1.0f, nullptr };
         Material matteGray{ Vec3{ 0.5f, 0.5f, 0.5f }, 0.0f, 0.9f, 1.0f, nullptr }; // floor
 
-        // --- Lesson 16: the scene -------------------------------------------
-        // The floor and the three cubes become ENTITIES. The group entity
-        // has no mesh — it is pure structure: it exists only to parent the
-        // cubes, and its slow spin carries them around the origin. That is
-        // the hierarchy doing visible work: one rotation, three cubes move.
-        Entity cubeGroup = m_Scene.CreateEntity("CubeGroup");
-        m_Scene.GetRegistry().AddComponent<SpinComponent>(
-            cubeGroup, SpinComponent{ Vec3{ 0.0f, 1.0f, 0.0f }, 0.15f });
-
+        // --- Lesson 18: the scene becomes a physics world ------------------
+        // The floor is a STATIC collider: a BoxColliderComponent with NO
+        // rigidbody. No rigidbody = infinite mass = the solver never
+        // moves it, and the pair loop skips static-vs-static tests.
+        // The floor plane sits at y = -0.5 (floor.obj), so the box is
+        // centred half a half-height BELOW it: top face exactly at
+        // -0.5, flush with the visual plane, and a resting cube (half
+        // height 0.5) settles with its centre at y = 0. (Centring the
+        // box ON the plane would leave the cubes floating 5 cm above
+        // it — the collider is a slab, the mesh is a plane, and the
+        // slab's top face is what the cubes actually stand on.)
         Entity floor = m_Scene.CreateEntity("Floor");
         m_Scene.GetRegistry().AddComponent<MeshRendererComponent>(
             floor, MeshRendererComponent{ m_FloorMesh, matteGray });
+        m_Scene.GetRegistry().AddComponent<BoxColliderComponent>(
+            floor, BoxColliderComponent{ Vec3{ 10.0f, 0.05f, 10.0f }, Vec3{ 0.0f, -0.55f, 0.0f } });
 
         const Material cubeMaterials[3] = { redPlastic, brushedSteel, gold };
         const char* cubeNames[3] = { "Red Cube", "Steel Cube", "Gold Cube" };
         const float xs[3] = { -2.2f, 0.0f, 2.2f };
+        const float spawnHeights[3] = { 2.0f, 3.0f, 4.0f }; // staggered: watch them land one by one
         for (int i = 0; i < 3; ++i)
         {
             Entity cube = m_Scene.CreateEntity(cubeNames[i]);
             auto& transform = m_Scene.GetRegistry().GetComponent<TransformComponent>(cube);
-            transform.Local.Position = Vec3{ xs[i], 0.0f, 0.0f };
+            transform.Local.Position = Vec3{ xs[i], spawnHeights[i], 0.0f };
             m_Scene.GetRegistry().AddComponent<MeshRendererComponent>(
                 cube, MeshRendererComponent{ m_CubeMesh, cubeMaterials[i] });
-            // Each cube also spins on its own axis (local rotation) while
-            // the group carries it around — two systems, one hierarchy.
-            m_Scene.GetRegistry().AddComponent<SpinComponent>(
-                cube, SpinComponent{ Vec3{ 0.0f, 1.0f, 0.0f }, 0.5f });
-            m_Scene.SetParent(cube, cubeGroup);
+            // Lesson 18: a dynamic body. Mass 1 kg, restitution 0.4
+            // (a visible bounce, then settle), friction 0.5. The
+            // collider is the unit cube's own half extents (0.5^3).
+            // NOTE: no SpinComponent, no parent. The spin system and
+            // the physics system would both write Local.Rotation, and
+            // a parent would make Local.Position mean something else —
+            // two owners of one transform is a bug (PhysicsSystem.h).
+            RigidbodyComponent body;
+            body.Restitution = 0.4f;
+            body.Friction = 0.5f;
+            m_Scene.GetRegistry().AddComponent<RigidbodyComponent>(cube, body);
+            m_Scene.GetRegistry().AddComponent<BoxColliderComponent>(
+                cube, BoxColliderComponent{ Vec3{ 0.5f, 0.5f, 0.5f }, Vec3{ 0.0f, 0.0f, 0.0f } });
+            m_Cubes[i] = cube;
+            m_CubeSpawns[i] = transform.Local.Position;
             if (i == 2)
                 m_GoldCube = cube; // the async texture callback needs this
         }
 
         // Lesson 14: the post chain owns the HDR target from here on.
         m_PostProcess->Init(1280, 720);
+
+        // Lesson 17: editor mode — the composite renders into the display
+        // texture instead of the screen, and the viewport panel shows it.
+        // The window stops being "the game" and becomes the editor.
+        m_PostProcess->SetEditorMode(true);
 
         AimCamera();
     }
@@ -227,47 +268,94 @@ protected:
         if (Input::IsKeyPressed(KeyCode::Escape))
             RequestShutdown();
 
-        // Lighting-model toggle (Lesson 12).
-        if (Input::IsKeyPressed(KeyCode::D1)) m_ActiveShader = m_PhongShader;
-        if (Input::IsKeyPressed(KeyCode::D2)) m_ActiveShader = m_PBRShader;
+        // Lesson 17: input arbitration. ImGui's capture flags describe
+        // LAST frame's UI (OnUpdate runs before OnImGuiRender) — one frame
+        // of lag, imperceptible for a drag. While the mouse is over a panel
+        // or the keyboard is in a text field, the Sandbox's own input stays
+        // silent: without this, dragging a slider would also orbit the
+        // camera, and typing "V" into an entity name would toggle shadows.
+        // Escape above stays ungated — quitting always wins.
+        bool uiWantsKeyboard = m_ImGuiLayer->WantsKeyboardCapture();
+        bool uiWantsMouse = m_ImGuiLayer->WantsMouseCapture();
 
-        // Lesson 13: shadow toggle, EDGE-triggered. Polling IsKeyPressed every
-        // frame would flip V on/off 60x per second while held — the
-        // was-pressed flag turns a hold into a single toggle.
-        bool vPressed = Input::IsKeyPressed(KeyCode::V);
-        if (vPressed && !m_VWasPressed)
-            m_ShadowsEnabled = !m_ShadowsEnabled;
-        m_VWasPressed = vPressed;
+        // The was-pressed flags update from the RAW key state every frame,
+        // gated or not: a key held across a focus change must not fire the
+        // moment focus returns. The ACTIONS below read the saved values.
+        bool vWasPressed = m_VWasPressed;
+        bool tWasPressed = m_TWasPressed;
+        bool bWasPressed = m_BWasPressed;
+        bool lbWasPressed = m_LeftBracketWasPressed;
+        bool rbWasPressed = m_RightBracketWasPressed;
+        bool spaceWasPressed = m_SpaceWasPressed;
+        bool rWasPressed = m_RWasPressed;
+        m_VWasPressed = Input::IsKeyPressed(KeyCode::V);
+        m_TWasPressed = Input::IsKeyPressed(KeyCode::T);
+        m_BWasPressed = Input::IsKeyPressed(KeyCode::B);
+        m_LeftBracketWasPressed = Input::IsKeyPressed(KeyCode::LeftBracket);
+        m_RightBracketWasPressed = Input::IsKeyPressed(KeyCode::RightBracket);
+        m_SpaceWasPressed = Input::IsKeyPressed(KeyCode::Space);
+        m_RWasPressed = Input::IsKeyPressed(KeyCode::R);
 
-        // Lesson 14: post controls, same edge-trigger pattern.
-        // T cycles the tone-map operator, B toggles bloom, [ ] step exposure.
-        bool tPressed = Input::IsKeyPressed(KeyCode::T);
-        if (tPressed && !m_TWasPressed)
+        if (!uiWantsKeyboard)
         {
-            int next = ((int)m_PostProcess->GetToneMapping() + 1) % 3;
-            m_PostProcess->SetToneMapping(static_cast<Pink::ToneMappingOp>(next));
-            PM_INFO("Tone mapping: {}", next == 0 ? "Reinhard" : (next == 1 ? "Exponential" : "ACES"));
+            // Lighting-model toggle (Lesson 12).
+            if (Input::IsKeyPressed(KeyCode::D1)) m_ActiveShader = m_PhongShader;
+            if (Input::IsKeyPressed(KeyCode::D2)) m_ActiveShader = m_PBRShader;
+
+            // Lesson 13: shadow toggle, EDGE-triggered. Polling IsKeyPressed
+            // every frame would flip V on/off 60x per second while held —
+            // the was-pressed flag turns a hold into a single toggle.
+            if (m_VWasPressed && !vWasPressed)
+                m_ShadowsEnabled = !m_ShadowsEnabled;
+
+            // Lesson 14: post controls, same edge-trigger pattern.
+            // T cycles the tone-map operator, B toggles bloom, [ ] step exposure.
+            if (m_TWasPressed && !tWasPressed)
+            {
+                int next = ((int)m_PostProcess->GetToneMapping() + 1) % 3;
+                m_PostProcess->SetToneMapping(static_cast<Pink::ToneMappingOp>(next));
+                PM_INFO("Tone mapping: {}", next == 0 ? "Reinhard" : (next == 1 ? "Exponential" : "ACES"));
+            }
+
+            if (m_BWasPressed && !bWasPressed)
+                m_PostProcess->SetBloomEnabled(!m_PostProcess->IsBloomEnabled());
+
+            if (m_LeftBracketWasPressed && !lbWasPressed)
+                m_PostProcess->SetExposure(m_PostProcess->GetExposure() - 0.25f);
+
+            if (m_RightBracketWasPressed && !rbWasPressed)
+                m_PostProcess->SetExposure(m_PostProcess->GetExposure() + 0.25f);
+
+            // Lesson 18: physics toys, edge-triggered like the rest.
+            // Space pops the gold cube: an impulse of 5 kg·m/s on a 1 kg
+            // body is Δv = 5 m/s upward — about a 1.3 m hop (v²/2g).
+            // R resets the drop: positions back to spawn, velocities to
+            // zero, rotation to identity (the tumble is cleared too).
+            if (m_SpaceWasPressed && !spaceWasPressed && m_GoldCube.IsValid())
+                m_Physics->ApplyImpulse(m_GoldCube, Vec3{ 0.0f, 5.0f, 0.0f });
+
+            if (m_RWasPressed && !rWasPressed)
+            {
+                for (int i = 0; i < 3; ++i)
+                {
+                    auto& registry = m_Scene.GetRegistry();
+                    auto& transform = registry.GetComponent<TransformComponent>(m_Cubes[i]);
+                    transform.Local.Position = m_CubeSpawns[i];
+                    transform.Local.Rotation = Quat::Identity();
+                    registry.GetComponent<RigidbodyComponent>(m_Cubes[i]).Velocity = Vec3{ 0.0f, 0.0f, 0.0f };
+                    registry.GetComponent<RigidbodyComponent>(m_Cubes[i]).AngularVelocity = Vec3{ 0.0f, 0.0f, 0.0f };
+                }
+                PM_INFO("Sandbox: physics reset — cubes back at spawn");
+            }
         }
-        m_TWasPressed = tPressed;
 
-        bool bPressed = Input::IsKeyPressed(KeyCode::B);
-        if (bPressed && !m_BWasPressed)
-            m_PostProcess->SetBloomEnabled(!m_PostProcess->IsBloomEnabled());
-        m_BWasPressed = bPressed;
-
-        bool lbPressed = Input::IsKeyPressed(KeyCode::LeftBracket);
-        if (lbPressed && !m_LeftBracketWasPressed)
-            m_PostProcess->SetExposure(m_PostProcess->GetExposure() - 0.25f);
-        m_LeftBracketWasPressed = lbPressed;
-
-        bool rbPressed = Input::IsKeyPressed(KeyCode::RightBracket);
-        if (rbPressed && !m_RightBracketWasPressed)
-            m_PostProcess->SetExposure(m_PostProcess->GetExposure() + 0.25f);
-        m_RightBracketWasPressed = rbPressed;
-
-        // Orbit controller (Lesson 11, unchanged).
+        // Orbit controller (Lesson 11, unchanged) — gated on the mouse NOT
+        // being captured by a panel (Lesson 17). Note the drag state also
+        // resets when the button is released OR the UI grabs the mouse, so
+        // a drag that starts on the viewport and ends on a panel doesn't
+        // teleport the camera on the next click.
         auto [mx, my] = Input::GetMousePosition();
-        if (Input::IsMouseButtonPressed(MouseButton::Left))
+        if (Input::IsMouseButtonPressed(MouseButton::Left) && !uiWantsMouse)
         {
             if (m_Dragging)
             {
@@ -282,9 +370,14 @@ protected:
             m_Dragging = false;
         }
 
+        // TakeScrollOffset() is called EVERY frame even when gated: it
+        // drains the scroll accumulator (Lesson 11). Only the APPLICATION
+        // of the scroll is gated — otherwise scrolls over a panel would
+        // pile up and zoom the camera when the mouse returns to the view.
         auto [scrollX, scrollY] = Input::TakeScrollOffset();
         (void)scrollX;
-        m_Distance = std::clamp(m_Distance - scrollY * 0.5f, 1.5f, 20.0f);
+        if (!uiWantsMouse)
+            m_Distance = std::clamp(m_Distance - scrollY * 0.5f, 1.5f, 20.0f);
 
         AimCamera();
 
@@ -372,6 +465,271 @@ protected:
         m_PostProcess->Execute();
     }
 
+    // Lesson 17: the UI pass — runs after OnRender, before SwapBuffers
+    // (Application::Run). Begin/End bracket the widget code; everything
+    // between them is immediate-mode: rebuilt from scratch every frame,
+    // no retained widget objects anywhere.
+    void OnImGuiRender() override
+    {
+        m_ImGuiLayer->Begin();
+
+        DrawDockspace();
+        DrawViewportPanel();
+        DrawHierarchyPanel();
+        DrawInspectorPanel();
+        DrawPostPanel();
+        DrawStatsPanel();
+
+        m_ImGuiLayer->End();
+    }
+
+    // The dockspace host: a fullscreen, borderless, undockable window that
+    // owns the docking layout. This is the official demo's pattern
+    // (ImGui::ShowExampleAppDockSpace): the host window is invisible
+    // chrome; the panels dock inside it. DockSpaceOverViewport() is the
+    // one-line equivalent if you don't need the host window's flags.
+    void DrawDockspace()
+    {
+        ImGuiWindowFlags windowFlags =
+            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar |
+            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+            ImGuiWindowFlags_NoNavFocus;
+
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(viewport->WorkPos);
+        ImGui::SetNextWindowSize(viewport->WorkSize);
+        ImGui::SetNextWindowViewport(viewport->ID);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::Begin("Pink DockSpace", nullptr, windowFlags);
+        ImGui::PopStyleVar(2);
+
+        ImGuiID dockspaceID = ImGui::GetID("PinkDockSpace");
+        ImGui::DockSpace(dockspaceID, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_None);
+
+        ImGui::End();
+    }
+
+    // The game view, as a panel: the display texture (the tone-mapped LDR
+    // image — Lesson 14's composite output) drawn with ImGui::Image.
+    //
+    // THE UV FLIP: OpenGL textures are bottom-up; ImGui's UVs assume
+    // top-left origin. (0,1)-(1,0) flips the image vertically — without
+    // it the scene renders upside down, the single most common first
+    // ImGui::Image bug. If your viewport is ever upside down, check
+    // these two vectors before anything else.
+    void DrawViewportPanel()
+    {
+        ImGui::Begin("Viewport");
+
+        uint64_t textureID = m_PostProcess->GetDisplayTextureID();
+        ImVec2 avail = ImGui::GetContentRegionAvail();
+        if (textureID != 0 && avail.x > 0.0f && avail.y > 0.0f)
+        {
+            ImGui::Image((ImTextureID)(intptr_t)textureID, avail,
+                         ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+        }
+        else
+        {
+            ImGui::Text("No display texture — editor mode is off.");
+        }
+
+        ImGui::End();
+    }
+
+    // The Lesson-16 entity tree, as a panel. Roots are the entities with
+    // no parent; children recurse through TransformComponent::Children —
+    // the same hierarchy Scene::Update walks. Clicking selects; the
+    // Inspector edits the selection. m_SelectedEntity is a generational
+    // handle: if the entity is destroyed, IsAlive() goes false and the
+    // Inspector shows nothing — the generation doing visible work.
+    void DrawHierarchyPanel()
+    {
+        ImGui::Begin("Scene Hierarchy");
+
+        Pink::View<Pink::NameComponent, Pink::TransformComponent> all(m_Scene.GetRegistry());
+        for (Pink::Entity entity : all)
+        {
+            const auto& transform = m_Scene.GetRegistry().GetComponent<Pink::TransformComponent>(entity);
+            if (!transform.Parent.IsValid())
+                DrawEntityNode(entity);
+        }
+
+        ImGui::End();
+    }
+
+    void DrawEntityNode(Pink::Entity entity)
+    {
+        using namespace Pink;
+        auto& registry = m_Scene.GetRegistry();
+        const std::string& name = registry.GetComponent<NameComponent>(entity).Name;
+        const auto& transform = registry.GetComponent<TransformComponent>(entity);
+
+        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
+                                   ImGuiTreeNodeFlags_OpenOnDoubleClick;
+        if (m_SelectedEntity == entity)
+            flags |= ImGuiTreeNodeFlags_Selected;
+        if (transform.Children.empty())
+            flags |= ImGuiTreeNodeFlags_Leaf; // no arrow for childless nodes
+
+        ImGui::PushID((int)entity.GetIndex());
+        bool open = ImGui::TreeNodeEx(name.c_str(), flags);
+        if (ImGui::IsItemClicked())
+            m_SelectedEntity = entity;
+        if (open)
+        {
+            for (Entity child : transform.Children)
+                if (registry.IsAlive(child))
+                    DrawEntityNode(child);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+
+    // The Inspector edits the SELECTED entity, live. Every widget writes
+    // straight into the component: DragFloat3 on Local.Position takes
+    // effect next frame because Scene::Update rebuilds world matrices
+    // every frame (Lesson 16). Two ownership rules, both visible here:
+    //   - Rotation is NOT editable: the Spin system owns Local.Rotation
+    //     for spinners (it rewrites it every frame — your edit would last
+    //     one frame). Spin SPEED is editable — the system reads it.
+    //   - Material sliders write the component's Material BY VALUE; the
+    //     Scene binds it per entity at render time, so the change is
+    //     visible immediately. Drag Roughness on the gold cube: mirror
+    //     to chalk, live, no recompile.
+    void DrawInspectorPanel()
+    {
+        ImGui::Begin("Inspector");
+
+        Pink::Entity selected = m_SelectedEntity;
+        if (!selected.IsValid() || !m_Scene.GetRegistry().IsAlive(selected))
+        {
+            ImGui::Text("No entity selected.");
+            ImGui::End();
+            return;
+        }
+
+        auto& registry = m_Scene.GetRegistry();
+        auto& name = registry.GetComponent<Pink::NameComponent>(selected);
+        auto& transform = registry.GetComponent<Pink::TransformComponent>(selected);
+
+        // InputText needs a plain char buffer — copy in, copy back on edit.
+        // (The keyboard gate in OnUpdate is what stops "V" typed here from
+        // toggling shadows.)
+        char nameBuffer[128];
+        std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", name.Name.c_str());
+        if (ImGui::InputText("Name", nameBuffer, sizeof(nameBuffer)))
+            name.Name = nameBuffer;
+
+        ImGui::Separator();
+        ImGui::DragFloat3("Position", &transform.Local.Position.x, 0.05f);
+        ImGui::DragFloat3("Scale", &transform.Local.Scale.x, 0.05f, 0.01f, 10.0f);
+        // No rotation widget: Spin owns it (see the header comment above).
+
+        if (registry.HasComponent<Pink::SpinComponent>(selected))
+        {
+            auto& spin = registry.GetComponent<Pink::SpinComponent>(selected);
+            ImGui::DragFloat("Spin speed (rad/s)", &spin.Speed, 0.01f, -5.0f, 5.0f);
+        }
+
+        // Lesson 18: the physics readout — this is the Lesson-17 build
+        // task delivered. Velocity is READ-ONLY text, not a DragFloat3:
+        // the solver owns Velocity (it rewrites it every fixed step),
+        // so an editable widget would fight the simulation for one
+        // frame and lose. Restitution/friction ARE editable — they are
+        // parameters the solver reads, not state it writes. The pause
+        // checkbox lives here because it only makes sense with a body
+        // selected; it pauses the whole simulation, not one cube.
+        if (registry.HasComponent<Pink::RigidbodyComponent>(selected))
+        {
+            auto& body = registry.GetComponent<Pink::RigidbodyComponent>(selected);
+            ImGui::Separator();
+            ImGui::Text("Rigidbody");
+            ImGui::Text("Velocity: (%.2f, %.2f, %.2f) m/s",
+                        body.Velocity.x, body.Velocity.y, body.Velocity.z);
+            ImGui::Text("Mass: %.2f kg", body.Mass);
+            ImGui::SliderFloat("Restitution", &body.Restitution, 0.0f, 1.0f);
+            ImGui::SliderFloat("Friction", &body.Friction, 0.0f, 1.0f);
+            bool paused = m_Physics->IsPaused();
+            if (ImGui::Checkbox("Pause physics", &paused))
+                m_Physics->SetPaused(paused);
+        }
+
+        if (registry.HasComponent<Pink::MeshRendererComponent>(selected))
+        {
+            auto& surface = registry.GetComponent<Pink::MeshRendererComponent>(selected).Surface;
+            ImGui::Separator();
+            ImGui::Text("Material");
+            ImGui::ColorEdit3("Albedo", &surface.Albedo.x);
+            ImGui::SliderFloat("Metallic", &surface.Metallic, 0.0f, 1.0f);
+            ImGui::SliderFloat("Roughness", &surface.Roughness, 0.05f, 1.0f);
+        }
+
+        ImGui::End();
+    }
+
+    // The post controls, as sliders — the same knobs the keyboard
+    // shortcuts drive (1/2/V/B/T/[ ]), but visible and precise. This is
+    // the "why an editor beats keys" panel: exposure in EV stops with a
+    // drag, tone-map operator as a combo box, bloom strength as a slider.
+    void DrawPostPanel()
+    {
+        ImGui::Begin("Post-Process");
+
+        float exposure = m_PostProcess->GetExposure();
+        if (ImGui::SliderFloat("Exposure (EV)", &exposure, -4.0f, 4.0f))
+            m_PostProcess->SetExposure(exposure);
+
+        int toneMap = (int)m_PostProcess->GetToneMapping();
+        const char* operators[] = { "Reinhard", "Exponential", "ACES" };
+        if (ImGui::Combo("Tone mapping", &toneMap, operators, 3))
+            m_PostProcess->SetToneMapping(static_cast<Pink::ToneMappingOp>(toneMap));
+
+        bool bloom = m_PostProcess->IsBloomEnabled();
+        if (ImGui::Checkbox("Bloom", &bloom))
+            m_PostProcess->SetBloomEnabled(bloom);
+        float bloomStrength = m_PostProcess->GetBloomStrength();
+        if (ImGui::SliderFloat("Bloom strength", &bloomStrength, 0.0f, 2.0f))
+            m_PostProcess->SetBloomStrength(bloomStrength);
+
+        bool shadows = m_ShadowsEnabled;
+        if (ImGui::Checkbox("Shadows", &shadows))
+            m_ShadowsEnabled = shadows;
+
+        int model = (m_ActiveShader == m_PBRShader) ? 1 : 0;
+        if (ImGui::RadioButton("Blinn-Phong", &model, 0) ||
+            ImGui::RadioButton("PBR (Cook-Torrance)", &model, 1))
+            m_ActiveShader = (model == 1) ? m_PBRShader : m_PhongShader;
+
+        ImGui::End();
+    }
+
+    // Frame stats. FPS is computed here from ImGui's own delta time —
+    // there is no Application::GetFPS() accessor in the tree (Lesson 2
+    // logged FPS but never exposed it; this panel is the first consumer
+    // that needs it, so it smooths io.DeltaTime itself).
+    void DrawStatsPanel()
+    {
+        ImGui::Begin("Stats");
+
+        ImGuiIO& io = ImGui::GetIO();
+        static float fps = 60.0f;
+        if (io.DeltaTime > 0.0f)
+            fps = std::lerp(fps, 1.0f / io.DeltaTime, 0.05f);
+        ImGui::Text("FPS: %.1f (%.2f ms)", fps, 1000.0f / fps);
+        ImGui::Text("Entities: %u", m_Scene.GetRegistry().GetEntityCount());
+        const Pink::Vec3& camPos = m_Camera.GetPosition();
+        ImGui::Text("Camera: (%.2f, %.2f, %.2f)", camPos.x, camPos.y, camPos.z);
+
+        static bool showDemo = false;
+        ImGui::Checkbox("Show ImGui demo window", &showDemo);
+        if (showDemo)
+            ImGui::ShowDemoWindow(&showDemo);
+
+        ImGui::End();
+    }
+
     void OnWindowResize(uint32_t width, uint32_t height) override
     {
         m_Camera.SetAspectRatio(static_cast<float>(width) / static_cast<float>(height));
@@ -422,6 +780,17 @@ private:
     Pink::LightManager* m_Lights = nullptr; // owned by the Application (subsystem)
     Pink::PostProcess* m_PostProcess = nullptr; // Lesson 14 (subsystem)
     Pink::AssetManager* m_Assets = nullptr; // Lesson 15 (subsystem)
+    Pink::ImGuiLayer* m_ImGuiLayer = nullptr; // Lesson 17 (subsystem)
+    Pink::PhysicsSystem* m_Physics = nullptr; // Lesson 18 (subsystem)
+
+    // Lesson 18: the cubes, kept for the R reset and the Space impulse.
+    // Spawn positions are stored so R can put them back exactly.
+    Pink::Entity m_Cubes[3];
+    Pink::Vec3 m_CubeSpawns[3];
+
+    // Lesson 17: the Inspector's selection. A generational handle, so a
+    // destroyed entity invalidates the selection instead of dangling.
+    Pink::Entity m_SelectedEntity; // null = nothing selected
 
     // Lesson 13: the shadow maps.
     Pink::DirectionalShadowMap m_DirShadow{ 2048 };
@@ -432,6 +801,8 @@ private:
     // Lesson 14: edge-trigger flags for the post controls.
     bool m_TWasPressed = false, m_BWasPressed = false;
     bool m_LeftBracketWasPressed = false, m_RightBracketWasPressed = false;
+    // Lesson 18: edge-trigger flags for the physics toys.
+    bool m_SpaceWasPressed = false, m_RWasPressed = false;
 
     Pink::PerspectiveCamera m_Camera{ 45.0f, 1280.0f / 720.0f, 0.1f, 100.0f };
     Pink::Vec3 m_Target{ 0.0f, 0.0f, 0.0f };

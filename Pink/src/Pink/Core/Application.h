@@ -10,7 +10,9 @@
 //   3. Variable updates: SubSystem::OnUpdate(dt) with a 0.25 s spike clamp
 //      (the spiral-of-death guard: a hitch must not cause a catch-up avalanche)
 //   4. Client hook: OnUpdate(dt) — Sandbox overrides this
-//   5. Renderer::BeginFrame(clearColor) → OnRender() (client draw calls) → Window::SwapBuffers()
+//   5. Renderer::BeginFrame(clearColor) → OnRender() (client draw calls) →
+//      OnImGuiRender() (Lesson 17: UI, after the composite — never before)
+//      → Window::SwapBuffers()
 //
 // Client lifecycle hooks: OnStart() runs once after Renderer::Init()
 // (Lesson 9 — GPU resources are created there, never in the ctor).
@@ -43,6 +45,11 @@ public:
 
     static Application& Get() { return *s_Instance; }
 
+    // NEW (Lesson 17): the ImGui layer needs the raw window for its
+    // platform backend (ImGui_ImplGlfw_InitForOpenGL takes a GLFWwindow*).
+    // Same escape-hatch reasoning as Window::GetNativeHandle().
+    Window& GetWindow() { return *m_Window; }
+
     // Register a subsystem before Run(). Init order = GetInitPriority()
     // ascending; shutdown is the exact reverse.
     template<typename T, typename... Args>
@@ -60,6 +67,12 @@ protected:
     virtual void OnStart() {}                       // NEW (Lesson 9): once, after Renderer::Init()
     virtual void OnUpdate(float deltaTime) { (void)deltaTime; }
     virtual void OnRender() {}                      // NEW (Lesson 9): per frame, between BeginFrame and SwapBuffers
+    // NEW (Lesson 17): the UI pass. Called once per frame, AFTER OnRender()
+    // and BEFORE SwapBuffers() — the Lesson-14 ordering invariant: ImGui
+    // draws straight to the default framebuffer, after the composite has
+    // tone-mapped the scene. A client with no UI simply doesn't override
+    // it; the default is an empty no-op, so the hook costs nothing.
+    virtual void OnImGuiRender() {}
     // NEW (Lesson 11): window size changed. Contract: width and height are
     // both > 0 (Application filters the 0x0 minimized case) — safe for
     // aspect-ratio math. Default is a no-op.

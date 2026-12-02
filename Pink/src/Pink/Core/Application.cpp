@@ -96,6 +96,7 @@ void Application::Run()
 
         Renderer::BeginFrame({ 0.10f, 0.10f, 0.15f, 1.0f }); // dark slate
         OnRender(); // client hook (Sandbox): the frame's draw calls happen here, in order
+        OnImGuiRender(); // NEW (Lesson 17): UI pass — after the composite, before present
         m_Window->SwapBuffers();
 
         // FPS meter, Lesson 2

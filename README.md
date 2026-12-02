@@ -4,15 +4,20 @@ A modern 3D game engine in **C++20**, built lesson-by-lesson as a learning proje
 Every system is written from scratch and commented with the *why* behind each design
 decision — the goal is understanding, not just a working renderer.
 
-> Status: Lessons 1–16 complete. The engine opens a window, compiles GLSL shaders
+> Status: Lessons 1–18 complete. The engine opens a window, compiles GLSL shaders
 > with hot-reload, and renders three lit cubes on a shadowed floor in HDR —
 > with bloom, exposure, and filmic tone mapping — through an API-agnostic
 > renderer seam (OpenGL backend): cameras (Lesson 11), forward lighting with
 > Blinn-Phong and PBR Cook-Torrance (Lesson 12), shadow mapping (Lesson 13),
 > post-processing (Lesson 14), an asset pipeline — virtual file system,
 > asset handles, async loading, hot reload, and real OBJ mesh loading
-> (Lesson 15) — and a scene graph built on a sparse-set ECS with generational
-> entity handles and a transform hierarchy (Lesson 16).
+> (Lesson 15) — a scene graph built on a sparse-set ECS with generational
+> entity handles and a transform hierarchy (Lesson 16) — a Dear
+> ImGui editor: dockspace, scene viewport, entity hierarchy, live inspector,
+> and post-process controls (Lesson 17) — and now physics: fixed-step
+> semi-implicit Euler integration, AABB/sphere collision, impulse +
+> Baumgarte positional correction, friction and restitution (Lesson 18).
+> The cubes fall, bounce, and settle; Space pops the gold cube, R resets.
 
 ## What's inside (by lesson)
 
@@ -34,6 +39,8 @@ decision — the goal is understanding, not just a working renderer.
 | 14 | Post-processing: HDR (RGBA16F), bloom (separable Gaussian ping-pong), tone mapping (Reinhard/Exponential/ACES), gamma | `Pink/Renderer/PostProcess.h`, `Renderer/Framebuffer.h` (multi-attachment spec), `Sandbox/assets/shaders/Blur.glsl`, `Composite.glsl` |
 | 15 | Asset pipeline: VFS mount points, asset handles (FNV-1a), async loading (CPU/GPU split), hot reload, OBJ loader | `Pink/Core/VirtualFileSystem.h`, `Pink/Asset/Asset.h`, `AssetManager.h`, `Asset/TextureAsset.h`, `Pink/Renderer/Mesh.h`, `Sandbox/assets/models/cube.obj`, `Sandbox/assets/textures/checker.ppm` |
 | 16 | Scene: entity-component-system from scratch — generational entity handles, sparse-set component pools, views, transform hierarchy, systems | `Pink/Scene/Entity.h`, `Scene/Registry.h`, `Scene/Components.h`, `Scene/Scene.h/.cpp`, `Sandbox/assets/models/floor.obj` |
+| 17 | 2D/UI: Dear ImGui integration — dockspace, scene viewport (display texture), hierarchy + inspector panels, input arbitration | `Pink/ImGui/ImGuiLayer.h`, `Core/Application.h` (`OnImGuiRender` hook), `Renderer/PostProcess.h` (editor mode + display target), `SandboxApp` panels |
+| 18 | Physics: fixed-step semi-implicit Euler, AABB/sphere narrowphase, impulse + Baumgarte correction, friction/restitution | `Pink/Physics/PhysicsComponents.h`, `Physics/Collision.h/.cpp`, `Physics/PhysicsSystem.h/.cpp`, `SandboxApp` (falling cubes, Space pop, R reset) |
 
 ## Prerequisites
 
@@ -61,15 +68,21 @@ cmake --build build --config Debug
 ```
 
 Run the Sandbox: a 1280×720 window renders three lit cubes (red plastic,
-brushed steel, gold) on a floor, with directional and point-light shadows.
-The console logs the active renderer backend plus the GPU vendor/renderer/
-version string.
+brushed steel, gold) falling onto a floor, bouncing, and settling — with
+directional and point-light shadows. Space pops the gold cube, R resets
+the drop. The console logs the active renderer backend plus the GPU
+vendor/renderer/version string.
 **Esc** quits; drag with the mouse to orbit, scroll to zoom (Lesson 11).
 **1** selects Blinn-Phong, **2** selects PBR (Lesson 12); **V** toggles
 shadows (Lesson 13); **B** toggles bloom, **T** cycles the tone-map operator
 (Reinhard → Exponential → ACES), **[** and **]** step exposure ∓0.25 EV
 (Lesson 14). Edit `Sandbox/assets/shaders/*.glsl`
 while the app runs — shaders hot-reload without restarting (Lesson 8).
+The window is now an editor (Lesson 17): dock the panels where you like —
+the Viewport shows the scene, the Hierarchy lists the entities (click to
+select), the Inspector edits the selected entity's transform and material
+live, and the Post panel drives exposure, tone mapping, and bloom with
+sliders. Dragging a slider orbits nothing — the panels capture the mouse.
 
 ## Project structure
 
@@ -84,6 +97,8 @@ Pink/                   # The engine: a static library, namespace Pink::
                          # column-major, right-handed — GLM conventions)
     Platform/            # Window (abstract), KeyCodes, Input,
                          # GLFW/ (the only place GLFW appears)
+    Physics/             # Rigidbody/BoxCollider/SphereCollider components,
+                         # Collision narrowphase, PhysicsSystem (fixed step)
     Renderer/            # Renderer (static facade), RendererAPI (virtual seam),
                          # Shader, Buffer/VertexArray, Texture (abstractions),
                          # Camera, Light, Material, LightManager, Framebuffer,
@@ -109,8 +124,8 @@ namespace PM = Pink; // your files, your choice — the engine doesn't care
 
 ## Roadmap
 
-- Lesson 17: 2D/UI — ImGui integration, editor dockspace and viewport
-- Then: physics, audio, Lua scripting, animation, particles,
+- Lesson 19: Audio — OpenAL/miniaudio integration, positional audio
+- Then: Lua scripting, animation, particles,
   job system, Tracy profiling, capstone demo scene.
 
 ## Acknowledgments

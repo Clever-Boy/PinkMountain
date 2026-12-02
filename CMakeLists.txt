@@ -33,7 +33,17 @@ set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 #   python -m glad --api "gl:core=3.3" --out-path <tmp> c
 # and copy <tmp>/{include,src} over Pink/vendor/glad/.
 
-FetchContent_MakeAvailable(spdlog glfw)
+# --- Dear ImGui 1.91.9b (editor UI — Lesson 17) ---
+# No CMake target ships in the repo (it's a library, not a project), so we
+# declare the sources here and build the static lib in Pink/CMakeLists.txt.
+# Docking is in master since 1.90 — a runtime flag, not a separate branch.
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.91.9b
+)
+
+FetchContent_MakeAvailable(spdlog glfw imgui)
 
 add_subdirectory(Pink)
 add_subdirectory(Sandbox)

@@ -72,6 +72,16 @@ public:
     // pass samples the shadow map). Slot = texture unit, as usual.
     virtual void BindDepthTexture(uint32_t slot = 0) const = 0;
 
+    // NEW (Lesson 17): the backend-native handle of one COLOR attachment
+    // (a GLuint for OpenGL) — for interop with libraries that take a raw
+    // texture, chiefly ImGui::Image(). This is the ONE sanctioned leak in
+    // the abstraction: the handle is meaningless to any other backend, and
+    // the caller must know what it is doing with it (the viewport panel
+    // casts it to ImTextureID). The alternative — wrapping every FBO
+    // attachment in a Texture2D — is the honest long-term fix, and the
+    // capstone's problem, not today's.
+    virtual uint64_t GetColorAttachmentRendererID(uint32_t index) const = 0;
+
     virtual const FramebufferSpec& GetSpec() const = 0;
 
     static Ref<Framebuffer> Create(const FramebufferSpec& spec);
