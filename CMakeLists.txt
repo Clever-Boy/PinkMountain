@@ -43,7 +43,20 @@ FetchContent_Declare(
     GIT_TAG v1.91.9b
 )
 
-FetchContent_MakeAvailable(spdlog glfw imgui)
+# --- miniaudio 0.11.25 (audio device, decoding, mixing, 3D — Lesson 19) ---
+# Pinned by commit (the 0.11.25 release commit) for reproducibility.
+# SOURCE_SUBDIR points at a directory with no CMakeLists.txt on purpose:
+# we want miniaudio's SOURCES only and build miniaudio.c ourselves in
+# Pink/CMakeLists.txt (the imgui pattern), instead of inheriting
+# whatever targets/examples upstream's build defines.
+FetchContent_Declare(
+    miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG 9634bedb5b5a2ca38c1ee7108a9358a4e233f14d
+    SOURCE_SUBDIR cmake-sources-only
+)
+
+FetchContent_MakeAvailable(spdlog glfw imgui miniaudio)
 
 add_subdirectory(Pink)
 add_subdirectory(Sandbox)

@@ -36,9 +36,25 @@
 #include "Pink/Physics/PhysicsComponents.h"
 #include "Pink/Scene/Scene.h"
 
+#include <functional>
 #include <unordered_set>
 
 namespace Pink {
+
+// One resolved impact, reported to gameplay (Lesson 19). Physics does
+// not know what a sound is — it publishes the FACT of the contact and
+// the Sandbox decides it should thud. That decoupling is the point:
+// the same event can drive particles, camera shake or damage later
+// without the solver growing dependencies on any of them.
+struct ContactEvent
+{
+    Entity A;
+    Entity B;
+    Vec3   Point;       // world-space contact point (where to emit sound)
+    Vec3   Normal;      // unit, pointing from A to B
+    float  ImpactSpeed; // approach speed along the normal, m/s, BEFORE
+                        // the impulse — this is what loudness scales with
+};
 
 class PINK_API PhysicsSystem : public SubSystem
 {
@@ -77,6 +93,20 @@ public:
     // to add the wake-up.
     void ApplyImpulse(Entity entity, Vec3 impulse);
 
+    // Lesson 19: observe impacts. The callback runs on the main thread
+    // inside the fixed step, once per contact whose approach speed is
+    // at least 0.5 m/s (the same threshold that zeroes restitution —
+    // resting contacts stay silent instead of chattering every step).
+    // CONTRACT: the callback must not destroy entities or modify the
+    // scene; it is called mid-solve, with references into the registry
+    // live on the stack. Playing a sound, spawning a queued effect or
+    // recording damage numbers are all fine.
+    using ContactCallback = std::function<void(const ContactEvent&)>;
+    void SetContactCallback(ContactCallback callback)
+    {
+        m_ContactCallback = std::move(callback);
+    }
+
 protected:
     void OnInit() override;
     void OnFixedUpdate(float fixedDeltaTime) override;
@@ -110,6 +140,7 @@ private:
     bool IsAABBValid(Entity entity) const;
 
     Scene* m_Scene = nullptr;
+    ContactCallback m_ContactCallback; // Lesson 19, may be empty
     Vec3 m_Gravity{ 0.0f, -9.81f, 0.0f };
     bool m_Paused = false;
 

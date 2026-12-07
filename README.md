@@ -4,7 +4,7 @@ A modern 3D game engine in **C++20**, built lesson-by-lesson as a learning proje
 Every system is written from scratch and commented with the *why* behind each design
 decision — the goal is understanding, not just a working renderer.
 
-> Status: Lessons 1–18 complete. The engine opens a window, compiles GLSL shaders
+> Status: Lessons 1–19 complete. The engine opens a window, compiles GLSL shaders
 > with hot-reload, and renders three lit cubes on a shadowed floor in HDR —
 > with bloom, exposure, and filmic tone mapping — through an API-agnostic
 > renderer seam (OpenGL backend): cameras (Lesson 11), forward lighting with
@@ -14,10 +14,14 @@ decision — the goal is understanding, not just a working renderer.
 > (Lesson 15) — a scene graph built on a sparse-set ECS with generational
 > entity handles and a transform hierarchy (Lesson 16) — a Dear
 > ImGui editor: dockspace, scene viewport, entity hierarchy, live inspector,
-> and post-process controls (Lesson 17) — and now physics: fixed-step
+> and post-process controls (Lesson 17) — physics: fixed-step
 > semi-implicit Euler integration, AABB/sphere collision, impulse +
-> Baumgarte positional correction, friction and restitution (Lesson 18).
-> The cubes fall, bounce, and settle; Space pops the gold cube, R resets.
+> Baumgarte positional correction, friction and restitution (Lesson 18)
+> — and now audio: a miniaudio backend behind a seam, a 32-voice pool
+> with priority stealing, Music/SFX/UI buses, positional emitters, and
+> physics impacts that thud at their contact point (Lesson 19).
+> The cubes fall, bounce, and settle; Space pops the gold cube, R resets,
+> M mutes.
 
 ## What's inside (by lesson)
 
@@ -41,6 +45,7 @@ decision — the goal is understanding, not just a working renderer.
 | 16 | Scene: entity-component-system from scratch — generational entity handles, sparse-set component pools, views, transform hierarchy, systems | `Pink/Scene/Entity.h`, `Scene/Registry.h`, `Scene/Components.h`, `Scene/Scene.h/.cpp`, `Sandbox/assets/models/floor.obj` |
 | 17 | 2D/UI: Dear ImGui integration — dockspace, scene viewport (display texture), hierarchy + inspector panels, input arbitration | `Pink/ImGui/ImGuiLayer.h`, `Core/Application.h` (`OnImGuiRender` hook), `Renderer/PostProcess.h` (editor mode + display target), `SandboxApp` panels |
 | 18 | Physics: fixed-step semi-implicit Euler, AABB/sphere narrowphase, impulse + Baumgarte correction, friction/restitution | `Pink/Physics/PhysicsComponents.h`, `Physics/Collision.h/.cpp`, `Physics/PhysicsSystem.h/.cpp`, `SandboxApp` (falling cubes, Space pop, R reset) |
+| 19 | Audio: miniaudio backend behind a seam, 32-voice pool + priority stealing, Music/SFX/UI buses, positional audio, ECS emitters, physics contact events | `Pink/Audio/AudioTypes.h`, `Audio/AudioSystem.h/.cpp`, `Audio/AudioComponents.h`, `Physics/PhysicsSystem.h` (ContactEvent), `tools/generate_audio.py` (regenerates `Sandbox/assets/audio/*.wav`) |
 
 ## Prerequisites
 
@@ -50,7 +55,9 @@ decision — the goal is understanding, not just a working renderer.
 - Linux: X11 dev packages, e.g. `sudo apt install xorg-dev libglu1-mesa-dev`
 
 Dependencies are fetched automatically — no submodules, no manual installs:
-[spdlog](https://github.com/gabime/spdlog) (MIT) · [GLFW](https://github.com/glfw/glfw) (zlib).
+[spdlog](https://github.com/gabime/spdlog) (MIT) · [GLFW](https://github.com/glfw/glfw) (zlib) ·
+[Dear ImGui](https://github.com/ocornut/imgui) (MIT) ·
+[miniaudio](https://github.com/mackron/miniaudio) (public domain / MIT-0, Lesson 19).
 The OpenGL loader ([glad](https://github.com/Dav1dde/glad), generated for
 gl:core=3.3, license `SPDX-License-Identifier: (WTFPL OR CC0-1.0) AND Apache-2.0`
 as stated in its sources) is vendored under `Pink/vendor/glad/` — no Python or
@@ -69,8 +76,10 @@ cmake --build build --config Debug
 
 Run the Sandbox: a 1280×720 window renders three lit cubes (red plastic,
 brushed steel, gold) falling onto a floor, bouncing, and settling — with
-directional and point-light shadows. Space pops the gold cube, R resets
-the drop. The console logs the active renderer backend plus the GPU
+directional and point-light shadows. Each landing thuds at its contact
+point (positional audio, Lesson 19), an ambient pad loops on the Music
+bus, and the gold cube hums as a positional emitter. Space pops the gold
+cube, R resets the drop, **M** mutes; the Audio panel mixes the buses. The console logs the active renderer backend plus the GPU
 vendor/renderer/version string.
 **Esc** quits; drag with the mouse to orbit, scroll to zoom (Lesson 11).
 **1** selects Blinn-Phong, **2** selects PBR (Lesson 12); **V** toggles
@@ -99,6 +108,8 @@ Pink/                   # The engine: a static library, namespace Pink::
                          # GLFW/ (the only place GLFW appears)
     Physics/             # Rigidbody/BoxCollider/SphereCollider components,
                          # Collision narrowphase, PhysicsSystem (fixed step)
+    Audio/               # AudioSystem (miniaudio seam, voice pool, buses),
+                         # AudioTypes, AudioSourceComponent emitters
     Renderer/            # Renderer (static facade), RendererAPI (virtual seam),
                          # Shader, Buffer/VertexArray, Texture (abstractions),
                          # Camera, Light, Material, LightManager, Framebuffer,
@@ -124,9 +135,9 @@ namespace PM = Pink; // your files, your choice — the engine doesn't care
 
 ## Roadmap
 
-- Lesson 19: Audio — OpenAL/miniaudio integration, positional audio
-- Then: Lua scripting, animation, particles,
-  job system, Tracy profiling, capstone demo scene.
+- Lesson 20: Scripting — embedding Lua, binding engine functions
+- Then: animation, particles, job system, Tracy profiling,
+  capstone demo scene.
 
 ## Acknowledgments
 

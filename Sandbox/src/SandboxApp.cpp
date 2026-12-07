@@ -1,11 +1,14 @@
-// SandboxApp.cpp — the demo client (Lessons 2–18).
+// SandboxApp.cpp — the demo client (Lessons 2–19).
 // The engine owns main() (see Core/EntryPoint.h); this file only describes
 // the application: its window spec, its subsystems, and its per-frame hooks.
 //
-// Current state (Lesson 18): the three cubes are now PHYSICS BODIES —
-// they fall from the sky, bounce on the floor (restitution 0.4), and
-// settle, all on the fixed 60 Hz tick. Space pops the gold cube,
-// R resets the drop. The editor's Inspector shows live velocity.
+// Current state (Lesson 19): the cubes are physics bodies (Lesson 18)
+// and now they make NOISE — every landing thuds at its contact point,
+// louder the harder it hits, panned by where it lands relative to the
+// camera (the listener). A streamed ambient pad loops on the Music
+// bus, the gold cube hums as a positional emitter, Space pops it with
+// a UI click, and M mutes. Space pops the gold cube, R resets the
+// drop. The editor's Inspector shows live velocity.
 // Key 1 = Blinn-Phong, key 2 = PBR. Key V toggles shadows, B toggles bloom,
 // T cycles the tone-map operator, [ and ] step exposure ∓0.25 EV.
 // (The keys still work — but the Post panel does the same job with sliders.
@@ -38,6 +41,8 @@
 #include "Pink/Scene/Components.h"
 #include "Pink/Physics/PhysicsSystem.h"
 #include "Pink/Physics/PhysicsComponents.h"
+#include "Pink/Audio/AudioSystem.h"
+#include "Pink/Audio/AudioComponents.h"
 #include "Pink/Memory/MemoryService.h"
 
 #include <imgui.h> // Lesson 17: the panels below are client code — the engine
@@ -72,6 +77,10 @@ public:
         // before Run(): PhysicsSystem::OnInit asserts the scene is set.
         m_Physics = &AddSubsystem<Pink::PhysicsSystem>();
         m_Physics->SetScene(&m_Scene);
+        // Lesson 19: audio. SetScene enables AudioSourceComponent
+        // emitters (the gold cube's hum); one-shots need no scene.
+        m_Audio = &AddSubsystem<Pink::AudioSystem>();
+        m_Audio->SetScene(&m_Scene);
         // Lesson 17: the UI layer. Priority 300 (last in, first out) —
         // its init is lazy anyway (see ImGuiLayer.h), so the priority only
         // orders its shutdown relative to the other subsystems.
@@ -250,6 +259,76 @@ protected:
                 m_GoldCube = cube; // the async texture callback needs this
         }
 
+        // --- Lesson 19: audio -------------------------------------------
+        // Clips register through the VFS (logical paths, Lesson 15).
+        // Registration does not decode; miniaudio reference-counts the
+        // file data across voices.
+        m_ImpactClip = m_Audio->RegisterClip("assets/audio/impact.wav");
+        m_ClickClip  = m_Audio->RegisterClip("assets/audio/click.wav");
+
+        // The gold cube is an EMITTER: a looping hum glued to its world
+        // position by the AudioSystem. Orbit the camera and the hum
+        // pans; pop the cube with Space and it dopplers. State, not
+        // event — so it is a component (AudioComponents.h).
+        AudioSourceComponent hum;
+        hum.Clip = "assets/audio/hum.wav";
+        hum.Volume = 0.5f;
+        hum.Loop = true;
+        hum.Spatial = true;
+        hum.PlayOnStart = true;
+        hum.MinDistance = 2.5f; // camera orbits ~8-10 m out: see attenuation math in the lesson
+        hum.MaxDistance = 18.0f;
+        hum.Priority = 50;
+        m_Scene.GetRegistry().AddComponent<AudioSourceComponent>(m_GoldCube, hum);
+
+        // Ambient pad on the Music bus: streamed (long-file path),
+        // non-spatial (music has no position), Priority 100 so voice
+        // stealing can never kill it.
+        {
+            AudioClipId ambient = m_Audio->RegisterClip("assets/audio/ambient.wav");
+            AudioPlayParams music;
+            music.Volume = 0.8f;
+            music.Loop = true;
+            music.Spatial = false;
+            music.Stream = true;
+            music.Bus = AudioBus::Music;
+            music.Priority = 100;
+            m_Audio->Play(ambient, music);
+        }
+
+        // Physics publishes impacts; the Sandbox decides they thud.
+        // Loudness scales with approach speed, pitch wobbles per hit so
+        // repeated landings do not sound like a sample being retriggered
+        // (the "machine gun" effect), and a per-cube cooldown stops a
+        // settling cube from chattering. The callback runs mid-solve:
+        // play sounds, never modify the scene (PhysicsSystem.h).
+        m_Physics->SetContactCallback([this](const ContactEvent& event) {
+            int cubeIndex = -1;
+            for (int i = 0; i < 3; ++i)
+                if (event.A == m_Cubes[i] || event.B == m_Cubes[i])
+                    cubeIndex = i;
+            if (cubeIndex >= 0 &&
+                m_AudioTime - m_LastImpactTime[cubeIndex] < 0.07f)
+                return; // same cube, too soon: one thud per landing
+            if (cubeIndex >= 0)
+                m_LastImpactTime[cubeIndex] = m_AudioTime;
+
+            static constexpr float kPitchWobble[4] = { 0.94f, 1.0f, 1.06f, 0.98f };
+            AudioPlayParams thud;
+            thud.Volume = std::clamp(event.ImpactSpeed / 8.0f, 0.15f, 1.0f);
+            thud.Pitch = kPitchWobble[(m_ImpactCount++) % 4];
+            thud.Spatial = true;
+            thud.Position = event.Point;
+            // MinDistance 3 m, not 1: inverse-distance gain at the
+            // camera's ~9.6 m from the gold cube would be 1/9.6 = 0.10
+            // (buried under the music); 3/9.6 = 0.31 thuds properly.
+            thud.MinDistance = 3.0f;
+            thud.MaxDistance = 30.0f;
+            thud.Bus = AudioBus::Sfx;
+            thud.Priority = 10;
+            m_Audio->Play(m_ImpactClip, thud);
+        });
+
         // Lesson 14: the post chain owns the HDR target from here on.
         m_PostProcess->Init(1280, 720);
 
@@ -288,6 +367,7 @@ protected:
         bool rbWasPressed = m_RightBracketWasPressed;
         bool spaceWasPressed = m_SpaceWasPressed;
         bool rWasPressed = m_RWasPressed;
+        bool mWasPressed = m_MWasPressed;
         m_VWasPressed = Input::IsKeyPressed(KeyCode::V);
         m_TWasPressed = Input::IsKeyPressed(KeyCode::T);
         m_BWasPressed = Input::IsKeyPressed(KeyCode::B);
@@ -295,6 +375,7 @@ protected:
         m_RightBracketWasPressed = Input::IsKeyPressed(KeyCode::RightBracket);
         m_SpaceWasPressed = Input::IsKeyPressed(KeyCode::Space);
         m_RWasPressed = Input::IsKeyPressed(KeyCode::R);
+        m_MWasPressed = Input::IsKeyPressed(KeyCode::M);
 
         if (!uiWantsKeyboard)
         {
@@ -332,7 +413,23 @@ protected:
             // R resets the drop: positions back to spawn, velocities to
             // zero, rotation to identity (the tumble is cleared too).
             if (m_SpaceWasPressed && !spaceWasPressed && m_GoldCube.IsValid())
+            {
                 m_Physics->ApplyImpulse(m_GoldCube, Vec3{ 0.0f, 5.0f, 0.0f });
+                // Lesson 19: a UI click — non-spatial, Ui bus. UI sounds
+                // must never pan or attenuate with the camera.
+                AudioPlayParams click;
+                click.Volume = 0.6f;
+                click.Spatial = false;
+                click.Bus = AudioBus::Ui;
+                m_Audio->Play(m_ClickClip, click);
+            }
+
+            // Lesson 19: M mutes (edge-triggered, like every toggle).
+            if (m_MWasPressed && !mWasPressed)
+            {
+                m_Audio->SetMuted(!m_Audio->IsMuted());
+                PM_INFO("Audio {}", m_Audio->IsMuted() ? "muted" : "unmuted");
+            }
 
             if (m_RWasPressed && !rWasPressed)
             {
@@ -380,6 +477,20 @@ protected:
             m_Distance = std::clamp(m_Distance - scrollY * 0.5f, 1.5f, 20.0f);
 
         AimCamera();
+
+        // Lesson 19: the listener IS the camera. Forward uses the same
+        // yaw/pitch convention as AimCamera — if these two ever
+        // disagree, sounds pan to the wrong side. m_AudioTime is the
+        // impact-cooldown clock (advanced here, read in the callback).
+        m_AudioTime += deltaTime;
+        {
+            Vec3 forward{
+                std::cos(m_Yaw) * std::cos(m_Pitch),
+                std::sin(m_Pitch),
+                std::sin(m_Yaw) * std::cos(m_Pitch)
+            };
+            m_Audio->SetListener(m_Camera.GetPosition(), forward);
+        }
 
         // Lesson 16: step the scene — the spin system rotates the cubes
         // and the group, then world matrices propagate down the hierarchy.
@@ -478,6 +589,7 @@ protected:
         DrawHierarchyPanel();
         DrawInspectorPanel();
         DrawPostPanel();
+        DrawAudioPanel();
         DrawStatsPanel();
 
         m_ImGuiLayer->End();
@@ -656,6 +768,20 @@ protected:
                 m_Physics->SetPaused(paused);
         }
 
+        // Lesson 19: the emitter's authored data. Volume/pitch are
+        // re-read by the AudioSystem every frame, so these sliders are
+        // live on the playing hum. Clip/loop/spatial are Play-time
+        // decisions and stay read-only text here.
+        if (registry.HasComponent<Pink::AudioSourceComponent>(selected))
+        {
+            auto& source = registry.GetComponent<Pink::AudioSourceComponent>(selected);
+            ImGui::Separator();
+            ImGui::Text("Audio Source");
+            ImGui::Text("Clip: %s", source.Clip.c_str());
+            ImGui::SliderFloat("Volume", &source.Volume, 0.0f, 1.5f);
+            ImGui::SliderFloat("Pitch", &source.Pitch, 0.25f, 2.0f);
+        }
+
         if (registry.HasComponent<Pink::MeshRendererComponent>(selected))
         {
             auto& surface = registry.GetComponent<Pink::MeshRendererComponent>(selected).Surface;
@@ -701,6 +827,44 @@ protected:
         if (ImGui::RadioButton("Blinn-Phong", &model, 0) ||
             ImGui::RadioButton("PBR (Cook-Torrance)", &model, 1))
             m_ActiveShader = (model == 1) ? m_PBRShader : m_PhongShader;
+
+        ImGui::End();
+    }
+
+    // Lesson 19: the mixer, as sliders — the same buses the options
+    // screen of a shipped game exposes. Drag Music to zero and the pad
+    // dies but the thuds remain: buses are gain stages, not volumes
+    // baked into each sound.
+    void DrawAudioPanel()
+    {
+        ImGui::Begin("Audio");
+
+        if (!m_Audio->IsReady())
+            ImGui::Text("Audio device unavailable — running silent.");
+
+        float master = m_Audio->GetMasterVolume();
+        if (ImGui::SliderFloat("Master", &master, 0.0f, 1.5f))
+            m_Audio->SetMasterVolume(master);
+
+        struct BusSlider { const char* Label; Pink::AudioBus Bus; };
+        const BusSlider sliders[] = {
+            { "Music", Pink::AudioBus::Music },
+            { "SFX",   Pink::AudioBus::Sfx },
+            { "UI",    Pink::AudioBus::Ui },
+        };
+        for (const auto& slider : sliders)
+        {
+            float volume = m_Audio->GetBusVolume(slider.Bus);
+            if (ImGui::SliderFloat(slider.Label, &volume, 0.0f, 1.5f))
+                m_Audio->SetBusVolume(slider.Bus, volume);
+        }
+
+        bool muted = m_Audio->IsMuted();
+        if (ImGui::Checkbox("Mute (M)", &muted))
+            m_Audio->SetMuted(muted);
+
+        ImGui::Text("Active voices: %zu / %zu",
+                    m_Audio->GetActiveVoiceCount(), Pink::AudioSystem::kMaxVoices);
 
         ImGui::End();
     }
@@ -782,6 +946,12 @@ private:
     Pink::AssetManager* m_Assets = nullptr; // Lesson 15 (subsystem)
     Pink::ImGuiLayer* m_ImGuiLayer = nullptr; // Lesson 17 (subsystem)
     Pink::PhysicsSystem* m_Physics = nullptr; // Lesson 18 (subsystem)
+    Pink::AudioSystem* m_Audio = nullptr;     // Lesson 19 (subsystem)
+    Pink::AudioClipId m_ImpactClip = Pink::kInvalidAudioClip;
+    Pink::AudioClipId m_ClickClip = Pink::kInvalidAudioClip;
+    float m_AudioTime = 0.0f;                 // impact-cooldown clock
+    float m_LastImpactTime[3] = { -1.0f, -1.0f, -1.0f };
+    uint32_t m_ImpactCount = 0;               // pitch-wobble cycle
 
     // Lesson 18: the cubes, kept for the R reset and the Space impulse.
     // Spawn positions are stored so R can put them back exactly.
@@ -803,6 +973,7 @@ private:
     bool m_LeftBracketWasPressed = false, m_RightBracketWasPressed = false;
     // Lesson 18: edge-trigger flags for the physics toys.
     bool m_SpaceWasPressed = false, m_RWasPressed = false;
+    bool m_MWasPressed = false; // Lesson 19: mute toggle
 
     Pink::PerspectiveCamera m_Camera{ 45.0f, 1280.0f / 720.0f, 0.1f, 100.0f };
     Pink::Vec3 m_Target{ 0.0f, 0.0f, 0.0f };

@@ -219,6 +219,17 @@ void PhysicsSystem::ResolveCollision(Entity a, Entity b, const ContactManifold& 
     if (velocityAlongNormal > 0.0f)
         return;
 
+    // Lesson 19: publish the impact BEFORE the impulse changes the
+    // velocities — ImpactSpeed must be the approach speed, not the
+    // rebound. The 0.5 m/s floor matches the restitution sleep
+    // threshold below: a resting cube's gravity drip (~0.16 m/s per
+    // step) never fires, a real landing always does.
+    if (m_ContactCallback && -velocityAlongNormal >= 0.5f)
+    {
+        m_ContactCallback(ContactEvent{ a, b, manifold.ContactPoint,
+                                        manifold.Normal, -velocityAlongNormal });
+    }
+
     // Restitution: the bouncier of the two materials wins (a superball
     // on concrete bounces like a superball; a sandbag on a superball
     // bounces like a sandbag — the MAX is the fun choice and the one

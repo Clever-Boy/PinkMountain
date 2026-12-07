@@ -1,4 +1,7 @@
-file(GLOB_RECURSE PINK_SOURCES
+# CONFIGURE_DEPENDS: re-glob when files are added, so a new lesson's
+# .cpp is picked up by a plain rebuild instead of needing a manual
+# re-configure (the Lesson 19 quality-of-life fix).
+file(GLOB_RECURSE PINK_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
@@ -42,9 +45,28 @@ target_include_directories(imgui PUBLIC
 target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_LOADER_GLAD)
 target_link_libraries(imgui PUBLIC glfw glad)
 
+# miniaudio (Lesson 19): one C file, built as its own static lib.
+# The include directory is PUBLIC on THIS target so AudioSystem.cpp can
+# #include <miniaudio.h>; Pink links it PRIVATE, so the header never
+# leaks into Sandbox or any other consumer (the glad seam rule).
+add_library(miniaudio STATIC ${miniaudio_SOURCE_DIR}/miniaudio.c)
+target_include_directories(miniaudio PUBLIC ${miniaudio_SOURCE_DIR})
+if(WIN32)
+    # WASAPI is COM: ole32 for CoCreateInstance/PropVariant, winmm for
+    # the legacy fallback backend. MSVC gets these via #pragma comment
+    # in the header; MinGW/MSYS2 needs them named explicitly.
+    target_link_libraries(miniaudio PUBLIC ole32 winmm)
+elseif(APPLE)
+    target_link_libraries(miniaudio PUBLIC
+        "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
+elseif(UNIX)
+    # ALSA/PulseAudio are dlopen'd at runtime; pthread + libm are not.
+    target_link_libraries(miniaudio PUBLIC dl pthread m)
+endif()
+
 target_link_libraries(Pink
     PUBLIC spdlog::spdlog imgui
-    PRIVATE glfw glad stb
+    PRIVATE glfw glad stb miniaudio
 )
 
 # Debug asserts (PM_CORE_ASSERT / PM_ASSERT) compile out in Release.
