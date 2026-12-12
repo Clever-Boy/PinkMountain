@@ -64,9 +64,30 @@ elseif(UNIX)
     target_link_libraries(miniaudio PUBLIC dl pthread m)
 endif()
 
+# Lua 5.4 (Lesson 20): ~30 C files, built as our own static lib.
+# lua.c / luac.c are the standalone interpreter and bytecode compiler
+# (they define main()) — excluded; we embed the library only.
+# The sources are compiled as C++ ON PURPOSE: Lua then raises errors
+# as C++ exceptions instead of longjmp, so a script error unwinds
+# through our binding frames and runs destructors instead of
+# skipping them. (lua.h still declares a C-linkage API.)
+# Include dir is PUBLIC on THIS target so ScriptSystem.cpp can
+# #include <lua.h>; Pink links it PRIVATE, so Lua headers never
+# leak into Sandbox (the glad/miniaudio seam rule).
+file(GLOB LUA_SOURCES "${lua_SOURCE_DIR}/src/*.c")
+list(REMOVE_ITEM LUA_SOURCES
+    "${lua_SOURCE_DIR}/src/lua.c"
+    "${lua_SOURCE_DIR}/src/luac.c")
+set_source_files_properties(${LUA_SOURCES} PROPERTIES LANGUAGE CXX)
+add_library(lua STATIC ${LUA_SOURCES})
+target_include_directories(lua PUBLIC "${lua_SOURCE_DIR}/src")
+if(UNIX AND NOT APPLE)
+    target_link_libraries(lua PUBLIC m dl)
+endif()
+
 target_link_libraries(Pink
     PUBLIC spdlog::spdlog imgui
-    PRIVATE glfw glad stb miniaudio
+    PRIVATE glfw glad stb miniaudio lua
 )
 
 # Debug asserts (PM_CORE_ASSERT / PM_ASSERT) compile out in Release.

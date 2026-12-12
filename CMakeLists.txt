@@ -56,7 +56,22 @@ FetchContent_Declare(
     SOURCE_SUBDIR cmake-sources-only
 )
 
-FetchContent_MakeAvailable(spdlog glfw imgui miniaudio)
+# --- Lua 5.4.9 (scripting VM — Lesson 20) ---
+# The official tarball, pinned by SHA256. 5.4.9 is the final 5.4
+# release; 5.5 exists, but 5.4 is the version the ecosystem (sol2,
+# LuaJIT's dialect, most game code in the wild) targets, and its C
+# API is the one worth learning first. SOURCE_SUBDIR points at a
+# directory with no CMakeLists.txt on purpose (the miniaudio trick):
+# Lua ships a Makefile, not CMake, so we take the SOURCES and build
+# the static lib ourselves in Pink/CMakeLists.txt.
+FetchContent_Declare(
+    lua
+    URL https://www.lua.org/ftp/lua-5.4.9.tar.gz
+    URL_HASH SHA256=2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
+    SOURCE_SUBDIR cmake-sources-only
+)
+
+FetchContent_MakeAvailable(spdlog glfw imgui miniaudio lua)
 
 add_subdirectory(Pink)
 add_subdirectory(Sandbox)

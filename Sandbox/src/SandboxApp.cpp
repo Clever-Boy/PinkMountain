@@ -1,8 +1,12 @@
-// SandboxApp.cpp — the demo client (Lessons 2–19).
+// SandboxApp.cpp — the demo client (Lessons 2–20).
 // The engine owns main() (see Core/EntryPoint.h); this file only describes
 // the application: its window spec, its subsystems, and its per-frame hooks.
 //
-// Current state (Lesson 19): the cubes are physics bodies (Lesson 18)
+// Current state (Lesson 20): the gold cube is SCRIPTED — a Lua file
+// (Sandbox/assets/scripts/gold_cube.lua) hops it every few seconds
+// once it settles and bonus-bounces hard landings. Edit the .lua
+// while the app runs; it hot-reloads. The cubes are physics bodies
+// (Lesson 18)
 // and now they make NOISE — every landing thuds at its contact point,
 // louder the harder it hits, panned by where it lands relative to the
 // camera (the listener). A streamed ambient pad loops on the Music
@@ -43,6 +47,8 @@
 #include "Pink/Physics/PhysicsComponents.h"
 #include "Pink/Audio/AudioSystem.h"
 #include "Pink/Audio/AudioComponents.h"
+#include "Pink/Scripting/ScriptSystem.h"
+#include "Pink/Scripting/ScriptComponents.h"
 #include "Pink/Memory/MemoryService.h"
 
 #include <imgui.h> // Lesson 17: the panels below are client code — the engine
@@ -81,6 +87,12 @@ public:
         // emitters (the gold cube's hum); one-shots need no scene.
         m_Audio = &AddSubsystem<Pink::AudioSystem>();
         m_Audio->SetScene(&m_Scene);
+        // Lesson 20: scripting. The bindings reach physics and audio
+        // through these pointers; all three outlive the app.
+        m_Scripts = &AddSubsystem<Pink::ScriptSystem>();
+        m_Scripts->SetScene(&m_Scene);
+        m_Scripts->SetPhysics(m_Physics);
+        m_Scripts->SetAudio(m_Audio);
         // Lesson 17: the UI layer. Priority 300 (last in, first out) —
         // its init is lazy anyway (see ImGuiLayer.h), so the priority only
         // orders its shutdown relative to the other subsystems.
@@ -281,6 +293,13 @@ protected:
         hum.Priority = 50;
         m_Scene.GetRegistry().AddComponent<AudioSourceComponent>(m_GoldCube, hum);
 
+        // Lesson 20: behaviour as data. The component is just a path;
+        // the ScriptSystem discovers it on its first update pass,
+        // loads the file through the VFS, and calls OnCreate. From
+        // here the gold cube's hop timing lives in a text file.
+        m_Scene.GetRegistry().AddComponent<ScriptComponent>(
+            m_GoldCube, ScriptComponent{ "assets/scripts/gold_cube.lua", true });
+
         // Ambient pad on the Music bus: streamed (long-file path),
         // non-spatial (music has no position), Priority 100 so voice
         // stealing can never kill it.
@@ -303,6 +322,12 @@ protected:
         // settling cube from chattering. The callback runs mid-solve:
         // play sounds, never modify the scene (PhysicsSystem.h).
         m_Physics->SetContactCallback([this](const ContactEvent& event) {
+            // Lesson 20: scripts hear about every contact too — but
+            // queued, delivered outside the solver (ScriptSystem.h).
+            // The cooldown below is AUDIO policy; it must not filter
+            // what gameplay sees, so this line comes first.
+            m_Scripts->NotifyContact(event);
+
             int cubeIndex = -1;
             for (int i = 0; i < 3; ++i)
                 if (event.A == m_Cubes[i] || event.B == m_Cubes[i])
@@ -782,6 +807,20 @@ protected:
             ImGui::SliderFloat("Pitch", &source.Pitch, 0.25f, 2.0f);
         }
 
+        // Lesson 20: the script attachment. Path is read-only text
+        // (editing it here would need a file picker to be honest);
+        // Enabled is live — unchecking destroys the Lua instance on
+        // the next sync pass, checking recreates it fresh.
+        if (registry.HasComponent<Pink::ScriptComponent>(selected))
+        {
+            auto& script = registry.GetComponent<Pink::ScriptComponent>(selected);
+            ImGui::Separator();
+            ImGui::Text("Script");
+            ImGui::Text("File: %s", script.Path.c_str());
+            ImGui::Checkbox("Enabled", &script.Enabled);
+            ImGui::TextDisabled("Edit the .lua file — it hot-reloads.");
+        }
+
         if (registry.HasComponent<Pink::MeshRendererComponent>(selected))
         {
             auto& surface = registry.GetComponent<Pink::MeshRendererComponent>(selected).Surface;
@@ -883,6 +922,7 @@ protected:
             fps = std::lerp(fps, 1.0f / io.DeltaTime, 0.05f);
         ImGui::Text("FPS: %.1f (%.2f ms)", fps, 1000.0f / fps);
         ImGui::Text("Entities: %u", m_Scene.GetRegistry().GetEntityCount());
+        ImGui::Text("Script instances: %zu", m_Scripts->GetInstanceCount());
         const Pink::Vec3& camPos = m_Camera.GetPosition();
         ImGui::Text("Camera: (%.2f, %.2f, %.2f)", camPos.x, camPos.y, camPos.z);
 
@@ -947,6 +987,7 @@ private:
     Pink::ImGuiLayer* m_ImGuiLayer = nullptr; // Lesson 17 (subsystem)
     Pink::PhysicsSystem* m_Physics = nullptr; // Lesson 18 (subsystem)
     Pink::AudioSystem* m_Audio = nullptr;     // Lesson 19 (subsystem)
+    Pink::ScriptSystem* m_Scripts = nullptr;  // Lesson 20 (subsystem)
     Pink::AudioClipId m_ImpactClip = Pink::kInvalidAudioClip;
     Pink::AudioClipId m_ClickClip = Pink::kInvalidAudioClip;
     float m_AudioTime = 0.0f;                 // impact-cooldown clock
