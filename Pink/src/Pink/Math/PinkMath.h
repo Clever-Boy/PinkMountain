@@ -205,6 +205,67 @@ inline Mat4 LookAt(const Vec3& eye, const Vec3& center, const Vec3& up)
     return r;
 }
 
+
+// General 4x4 inverse via Gauss-Jordan elimination with partial pivoting
+// (Lesson 21: inverse bind poses need it; Lesson 5 left it as a build
+// task). Works for any invertible matrix, not just TRS — but note the
+// cost: ~100 flops and a branchy loop. Invert at LOAD time (bind poses,
+// camera setup), never per-vertex or per-frame in a hot loop if a
+// transpose/conjugate shortcut exists. Precondition: m is invertible
+// (non-zero determinant). A singular matrix has no inverse; we return
+// identity rather than NaNs so a bad asset degrades visibly instead of
+// poisoning every downstream transform.
+inline Mat4 Inverse(const Mat4& m)
+{
+    // Augmented matrix [m | I], stored row-major locally for the algorithm.
+    float a[4][8];
+    for (int row = 0; row < 4; ++row)
+        for (int col = 0; col < 4; ++col)
+        {
+            a[row][col] = m(row, col);
+            a[row][col + 4] = (row == col) ? 1.0f : 0.0f;
+        }
+
+    for (int col = 0; col < 4; ++col)
+    {
+        // Partial pivot: swap in the largest-magnitude entry in this column.
+        // Skipping this is how naive inverses blow up on perfectly legal
+        // matrices whose leading pivot happens to be ~0.
+        int pivot = col;
+        for (int row = col + 1; row < 4; ++row)
+            if (std::fabs(a[row][col]) > std::fabs(a[pivot][col]))
+                pivot = row;
+        if (std::fabs(a[pivot][col]) < 1e-12f)
+            return Mat4::Identity(); // singular: documented fallback
+        if (pivot != col)
+            for (int j = 0; j < 8; ++j)
+            {
+                float tmp = a[col][j]; a[col][j] = a[pivot][j]; a[pivot][j] = tmp;
+            }
+
+        float invPivot = 1.0f / a[col][col];
+        for (int j = 0; j < 8; ++j)
+            a[col][j] *= invPivot;
+
+        for (int row = 0; row < 4; ++row)
+        {
+            if (row == col)
+                continue;
+            float factor = a[row][col];
+            if (factor == 0.0f)
+                continue;
+            for (int j = 0; j < 8; ++j)
+                a[row][j] -= factor * a[col][j];
+        }
+    }
+
+    Mat4 r;
+    for (int row = 0; row < 4; ++row)
+        for (int col = 0; col < 4; ++col)
+            r(row, col) = a[row][col + 4];
+    return r;
+}
+
 // ---------------------------------------------------------------- Quat ----
 // Unit quaternion for rotations. Why quats over Euler angles? No gimbal lock,
 // cheap composition, and Slerp gives constant-angular-velocity interpolation

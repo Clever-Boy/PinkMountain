@@ -4,7 +4,7 @@ A modern 3D game engine in **C++20**, built lesson-by-lesson as a learning proje
 Every system is written from scratch and commented with the *why* behind each design
 decision — the goal is understanding, not just a working renderer.
 
-> Status: Lessons 1–20 complete. The engine opens a window, compiles GLSL shaders
+> Status: Lessons 1–21 complete. The engine opens a window, compiles GLSL shaders
 > with hot-reload, and renders three lit cubes on a shadowed floor in HDR —
 > with bloom, exposure, and filmic tone mapping — through an API-agnostic
 > renderer seam (OpenGL backend): cameras (Lesson 11), forward lighting with
@@ -22,7 +22,10 @@ decision — the goal is understanding, not just a working renderer.
 > physics impacts that thud at their contact point (Lesson 19) —
 > and now scripting: an embedded Lua 5.4 VM with per-entity script
 > instances, a checked `pink.*` binding API, queued physics-contact
-> delivery, and hot reload (Lesson 20).
+> delivery, and hot reload (Lesson 20) — and animation: a joint
+> skeleton with bind pose + inverse bind matrices, keyframe clips
+> sampled with quaternion slerp, and linear-blend GPU skinning
+> (Lesson 21).
 > The cubes fall, bounce, and settle; Space pops the gold cube, R resets,
 > M mutes. The gold cube also hops on its own — that behaviour is a
 > Lua file, not C++.
@@ -51,6 +54,7 @@ decision — the goal is understanding, not just a working renderer.
 | 18 | Physics: fixed-step semi-implicit Euler, AABB/sphere narrowphase, impulse + Baumgarte correction, friction/restitution | `Pink/Physics/PhysicsComponents.h`, `Physics/Collision.h/.cpp`, `Physics/PhysicsSystem.h/.cpp`, `SandboxApp` (falling cubes, Space pop, R reset) |
 | 19 | Audio: miniaudio backend behind a seam, 32-voice pool + priority stealing, Music/SFX/UI buses, positional audio, ECS emitters, physics contact events | `Pink/Audio/AudioTypes.h`, `Audio/AudioSystem.h/.cpp`, `Audio/AudioComponents.h`, `Physics/PhysicsSystem.h` (ContactEvent), `tools/generate_audio.py` (regenerates `Sandbox/assets/audio/*.wav`) |
 | 20 | Scripting: embedded Lua 5.4, per-entity environments, `pink.*` bindings, curated libraries, instruction budget, queued contacts, hot reload | `Pink/Scripting/ScriptSystem.h/.cpp`, `Scripting/ScriptComponents.h`, `Sandbox/assets/scripts/gold_cube.lua` |
+| 21 | Animation: skeletal basics — joint hierarchy, bind pose / inverse bind matrices, keyframe tracks (lerp + quaternion slerp), linear-blend skinning (4 influences, bone palette uniform) | `Pink/Animation/Skeleton.h`, `Animation/AnimationClip.h/.cpp`, `Animation/AnimationSystem.h/.cpp`, `Animation/AnimationComponents.h`, `Pink/Renderer/SkinnedMesh.h/.cpp` |
 
 ## Prerequisites
 
@@ -90,7 +94,11 @@ The gold cube hops every few seconds once settled and bonus-bounces its
 first hard landing — that is `Sandbox/assets/scripts/gold_cube.lua`
 (Lesson 20). Edit it while the app runs (try `HOP_INTERVAL = 1.5`);
 it hot-reloads within half a second, and a broken edit keeps the
-previous version running. The console logs the active renderer backend plus the GPU
+previous version running. Behind the cubes a teal four-joint arm waves
+on a looping 2-second keyframe clip (Lesson 21): **A** pauses/resumes
+it, and selecting "Animated Arm" in the Hierarchy exposes time
+scrubbing, speed (try negative — reverse playback), and loop controls
+in the Inspector. The console logs the active renderer backend plus the GPU
 vendor/renderer/version string.
 **Esc** quits; drag with the mouse to orbit, scroll to zoom (Lesson 11).
 **1** selects Blinn-Phong, **2** selects PBR (Lesson 12); **V** toggles
@@ -123,6 +131,9 @@ Pink/                   # The engine: a static library, namespace Pink::
                          # AudioTypes, AudioSourceComponent emitters
     Scripting/           # ScriptSystem (Lua 5.4 seam, pink.* bindings),
                          # ScriptComponent (a path; instances live in the system)
+    Animation/           # Skeleton (joints, bind pose), AnimationClip
+                         # (keyframe tracks), AnimationSystem (sample ->
+                         # model pose -> skinning palette), AnimatorComponent
     Renderer/            # Renderer (static facade), RendererAPI (virtual seam),
                          # Shader, Buffer/VertexArray, Texture (abstractions),
                          # Camera, Light, Material, LightManager, Framebuffer,
@@ -148,8 +159,8 @@ namespace PM = Pink; // your files, your choice — the engine doesn't care
 
 ## Roadmap
 
-- Lesson 21: Animation — skeletal animation basics, keyframe interpolation
-- Then: particles, job system, Tracy profiling, capstone demo scene.
+- Lesson 22: Particles — CPU/GPU particle systems
+- Then: job system, Tracy profiling, capstone demo scene.
 
 ## Acknowledgments
 

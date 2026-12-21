@@ -211,4 +211,17 @@ void OpenGLShader::SetMat4(const std::string& name, const Mat4& value)
     glUniformMatrix4fv(GetUniformLocation(name), 1, GL_FALSE, value.m);
 }
 
+void OpenGLShader::SetMat4Array(const std::string& name, const std::vector<Mat4>& values)
+{
+    if (values.empty())
+        return;
+    // Mat4 is 16 contiguous column-major floats, so the vector's storage IS
+    // the palette layout glUniformMatrix4fv wants — no repacking. The
+    // location lookup uses the array's base name ("u_BoneMatrices"); GL
+    // accepts that for element 0 of a uniform array.
+    glUniformMatrix4fv(GetUniformLocation(name),
+                       static_cast<GLsizei>(values.size()), GL_FALSE,
+                       values.front().m);
+}
+
 }

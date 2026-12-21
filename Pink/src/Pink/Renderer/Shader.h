@@ -11,6 +11,7 @@
 #include "Pink/Math/PinkMath.h"
 
 #include <string>
+#include <vector>
 
 namespace Pink {
 
@@ -33,6 +34,9 @@ public:
     virtual void SetFloat3(const std::string& name, const Vec3& value) = 0;
     virtual void SetFloat4(const std::string& name, const Vec4& value) = 0;
     virtual void SetMat4(const std::string& name, const Mat4& value) = 0;
+    // Lesson 21: bone palette upload — one call for the whole joint array
+    // (uniform mat4 u_BoneMatrices[N]) instead of N named lookups.
+    virtual void SetMat4Array(const std::string& name, const std::vector<Mat4>& values) = 0;
 
     static Ref<Shader> Create(const std::string& filepath);
 };

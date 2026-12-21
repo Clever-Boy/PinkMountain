@@ -18,17 +18,40 @@ uniform mat4 u_ViewProjection;
 uniform mat4 u_Model;
 uniform mat4 u_NormalMatrix; // translation-zeroed inverse-transpose (see lesson)
 
+// Lesson 21: linear-blend skinning. u_Skinned=0 (every regular mesh)
+// returns identity, so one shader serves both paths. The palette holds
+// animatedModel * inverseBindPose per joint (AnimationSystem); blending
+// the four influence matrices by weight and applying the result to the
+// bind-pose vertex is the whole algorithm. Normals take the same blend
+// (mat3 drops translation); exact inverse-transpose per joint is the
+// refinement real engines skip until non-uniform joint scale shows up.
+layout(location = 3) in ivec4 a_JointIndices;
+layout(location = 4) in vec4 a_JointWeights;
+uniform int u_Skinned;
+uniform mat4 u_BoneMatrices[32]; // kMaxJoints (Skeleton.h) — keep in sync
+
+mat4 SkinMatrix()
+{
+    if (u_Skinned == 0)
+        return mat4(1.0);
+    return a_JointWeights.x * u_BoneMatrices[a_JointIndices.x]
+         + a_JointWeights.y * u_BoneMatrices[a_JointIndices.y]
+         + a_JointWeights.z * u_BoneMatrices[a_JointIndices.z]
+         + a_JointWeights.w * u_BoneMatrices[a_JointIndices.w];
+}
+
 out vec3 v_WorldPos;
 out vec3 v_Normal;
 out vec2 v_TexCoord;
 
 void main()
 {
-    vec4 worldPos = u_Model * vec4(a_Position, 1.0);
+    mat4 skin = SkinMatrix();
+    vec4 worldPos = u_Model * skin * vec4(a_Position, 1.0);
     v_WorldPos = worldPos.xyz;
     // mat3() drops the translation column; the matrix itself was built
     // translation-free on the CPU.
-    v_Normal = mat3(u_NormalMatrix) * a_Normal;
+    v_Normal = mat3(u_NormalMatrix) * mat3(skin) * a_Normal;
     v_TexCoord = a_TexCoord;
     gl_Position = u_ViewProjection * worldPos;
 }

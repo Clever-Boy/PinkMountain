@@ -33,6 +33,7 @@ public:
     virtual void SetFloat3(const std::string& name, const Vec3& value) override;
     virtual void SetFloat4(const std::string& name, const Vec4& value) override;
     virtual void SetMat4(const std::string& name, const Mat4& value) override;
+    virtual void SetMat4Array(const std::string& name, const std::vector<Mat4>& values) override;
 
 private:
     std::string ReadFile(const std::string& filepath);

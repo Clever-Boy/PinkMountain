@@ -8,6 +8,7 @@
 
 #include "Pink/Scene/Scene.h"
 
+#include "Pink/Animation/AnimationComponents.h"
 #include "Pink/Renderer/Renderer.h"
 #include "Pink/Renderer/Shader.h"
 
@@ -148,6 +149,37 @@ void Scene::Render(const Ref<Shader>& shader, bool depthPass)
             continue;
 
         shader->SetMat4("u_Model", transform.WorldMatrix);
+        // Lesson 21: regular meshes are never skinned. The flag must be
+        // set explicitly every draw — uniform state persists across draws,
+        // so a skinned entity drawn before this one would otherwise leak
+        // its palette into this mesh.
+        shader->SetInt("u_Skinned", 0);
+        if (!depthPass)
+        {
+            shader->SetMat4("u_NormalMatrix", MakeNormalMatrix(transform.WorldMatrix));
+            renderer.Surface.Bind(*shader);
+        }
+        Renderer::Submit(shader, renderer.MeshAsset->GetVertexArray());
+    }
+
+    // Lesson 21: skinned drawables. Same per-object contract, plus the
+    // bone palette. Depth passes get the palette too — a shadow cast by
+    // the bind pose while the lit mesh bends is a classic giveaway bug.
+    View<TransformComponent, SkinnedMeshRendererComponent> skinned(m_Registry);
+    for (Entity entity : skinned)
+    {
+        const auto& transform = m_Registry.GetComponent<TransformComponent>(entity);
+        const auto& renderer = m_Registry.GetComponent<SkinnedMeshRendererComponent>(entity);
+        if (!renderer.MeshAsset || !renderer.MeshAsset->GetVertexArray())
+            continue;
+
+        shader->SetMat4("u_Model", transform.WorldMatrix);
+        const bool hasPalette = m_Registry.HasComponent<AnimatorComponent>(entity) &&
+            !m_Registry.GetComponent<AnimatorComponent>(entity).SkinningMatrices.empty();
+        shader->SetInt("u_Skinned", hasPalette ? 1 : 0);
+        if (hasPalette)
+            shader->SetMat4Array("u_BoneMatrices",
+                m_Registry.GetComponent<AnimatorComponent>(entity).SkinningMatrices);
         if (!depthPass)
         {
             shader->SetMat4("u_NormalMatrix", MakeNormalMatrix(transform.WorldMatrix));

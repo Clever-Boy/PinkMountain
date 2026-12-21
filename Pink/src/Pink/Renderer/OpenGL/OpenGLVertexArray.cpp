@@ -100,10 +100,23 @@ void OpenGLVertexArray::AddVertexBuffer(const Ref<VertexBuffer>& vertexBuffer)
             case ShaderDataType::Int2:
             case ShaderDataType::Int3:
             case ShaderDataType::Int4:
+            {
+                // Lesson 21: joint indices. Integer attributes MUST use
+                // glVertexAttribIPointer — the float entry point converts
+                // to float, and an ivec4 shader input fed floats is
+                // undefined garbage, not a rounding error. No normalized
+                // flag exists here: integers are delivered as integers.
+                glEnableVertexAttribArray(m_VertexBufferIndex);
+                glVertexAttribIPointer(m_VertexBufferIndex,
+                    element.GetComponentCount(),
+                    ShaderDataTypeToOpenGLBaseType(element.Type),
+                    layout.GetStride(),
+                    reinterpret_cast<const void*>(element.Offset));
+                m_VertexBufferIndex++;
+                break;
+            }
             case ShaderDataType::Bool:
-                // Integer attributes must use glVertexAttribIPointer (the
-                // float version would silently convert them). Not wired yet.
-                PM_CORE_ASSERT(false, "Integer vertex attributes need glVertexAttribIPointer — not wired yet!");
+                PM_CORE_ASSERT(false, "Bool vertex attributes are not wired — use Int");
                 break;
             default:
                 PM_CORE_ASSERT(false, "Unknown ShaderDataType!");

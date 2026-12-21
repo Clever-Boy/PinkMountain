@@ -1,4 +1,4 @@
-// SandboxApp.cpp — the demo client (Lessons 2–20).
+// SandboxApp.cpp — the demo client (Lessons 2–21).
 // The engine owns main() (see Core/EntryPoint.h); this file only describes
 // the application: its window spec, its subsystems, and its per-frame hooks.
 //
@@ -17,6 +17,12 @@
 // T cycles the tone-map operator, [ and ] step exposure ∓0.25 EV.
 // (The keys still work — but the Post panel does the same job with sliders.
 // The editor is the point: keys are a demo, sliders are a tool.)
+//
+// Lesson 21 adds a skinned, keyframe-animated arm behind the cubes:
+// four joints (Root/Elbow/Wrist/Tip), a 2-second looping "Wave" clip
+// sampled with quaternion slerp, linear-blend skinning in the vertex
+// shader. Key A pauses/resumes it; select "Animated Arm" in the
+// Hierarchy to scrub time and speed in the Inspector.
 //
 // Lesson 16's spinning CubeGroup is RETIRED today, on purpose: a
 // rigidbody must be a root entity (physics writes world positions into
@@ -49,6 +55,8 @@
 #include "Pink/Audio/AudioComponents.h"
 #include "Pink/Scripting/ScriptSystem.h"
 #include "Pink/Scripting/ScriptComponents.h"
+#include "Pink/Animation/AnimationComponents.h"
+#include "Pink/Animation/AnimationSystem.h"
 #include "Pink/Memory/MemoryService.h"
 
 #include <imgui.h> // Lesson 17: the panels below are client code — the engine
@@ -93,6 +101,10 @@ public:
         m_Scripts->SetScene(&m_Scene);
         m_Scripts->SetPhysics(m_Physics);
         m_Scripts->SetAudio(m_Audio);
+        // Lesson 21: animation. Priority 195 (after scripting, before
+        // post) — see AnimationSystem.h for the ordering contract.
+        m_Animation = &AddSubsystem<Pink::AnimationSystem>();
+        m_Animation->SetScene(&m_Scene);
         // Lesson 17: the UI layer. Priority 300 (last in, first out) —
         // its init is lazy anyway (see ImGuiLayer.h), so the priority only
         // orders its shutdown relative to the other subsystems.
@@ -300,6 +312,66 @@ protected:
         m_Scene.GetRegistry().AddComponent<ScriptComponent>(
             m_GoldCube, ScriptComponent{ "assets/scripts/gold_cube.lua", true });
 
+        // --- Lesson 21: the animated arm ---------------------------------
+        // Skeleton first: joints parent-before-child, each BindLocal one
+        // metre above its parent — the bind pose is a straight vertical
+        // bar, which is exactly the pose the procedural mesh is built in.
+        // Inverse bind poses are computed inside AddJoint (Lesson 21's
+        // new Mat4 Inverse); nobody writes them by hand.
+        auto skeleton = CreateRef<Skeleton>();
+        Transform rootBind;  rootBind.Position  = Vec3{ 0.0f, 0.0f, 0.0f };
+        Transform jointBind; jointBind.Position = Vec3{ 0.0f, 1.0f, 0.0f };
+        uint32_t rootJoint  = skeleton->AddJoint("Root",  -1, rootBind);
+        uint32_t elbowJoint = skeleton->AddJoint("Elbow", static_cast<int32_t>(rootJoint), jointBind);
+        uint32_t wristJoint = skeleton->AddJoint("Wrist", static_cast<int32_t>(elbowJoint), jointBind);
+        uint32_t tipJoint   = skeleton->AddJoint("Tip",   static_cast<int32_t>(wristJoint), jointBind);
+        (void)tipJoint; // the tip caps the chain; it carries no keys
+
+        // The clip: 2 seconds, looping. Rotation keys only for the arm
+        // joints (position/scale fall back to bind — try deleting the
+        // root position track and watch nothing collapse), plus a small
+        // root bob so position interpolation is visible too. Angles are
+        // about Z: the arm bends in the XY plane, facing the camera.
+        auto wave = CreateRef<AnimationClip>("Wave", 2.0f, skeleton->GetJointCount());
+        auto zRot = [](float degrees) {
+            return Quat::FromAxisAngle(Vec3{ 0.0f, 0.0f, 1.0f }, Radians(degrees));
+        };
+        wave->GetTrack(rootJoint).Positions = {
+            { 0.0f, Vec3{ 0.0f, 0.0f, 0.0f } },
+            { 1.0f, Vec3{ 0.0f, 0.08f, 0.0f } },
+            { 2.0f, Vec3{ 0.0f, 0.0f, 0.0f } },
+        };
+        wave->GetTrack(rootJoint).Rotations = {
+            { 0.0f, zRot(-8.0f) }, { 1.0f, zRot(8.0f) }, { 2.0f, zRot(-8.0f) },
+        };
+        wave->GetTrack(elbowJoint).Rotations = {
+            { 0.0f, zRot(-38.0f) }, { 1.0f, zRot(42.0f) }, { 2.0f, zRot(-38.0f) },
+        };
+        wave->GetTrack(wristJoint).Rotations = {
+            { 0.0f, zRot(28.0f) }, { 1.0f, zRot(-32.0f) }, { 2.0f, zRot(28.0f) },
+        };
+        // First key == last key on every track: that is what makes the
+        // loop seamless. Break it (change a 2.0s key) and the pop at the
+        // wrap is the lesson.
+
+        Material teal{ Vec3{ 0.05f, 0.55f, 0.60f }, 0.1f, 0.35f, 1.0f, nullptr };
+        Entity arm = m_Scene.CreateEntity("Animated Arm");
+        auto& armTransform = m_Scene.GetRegistry().GetComponent<TransformComponent>(arm);
+        armTransform.Local.Position = Vec3{ 3.6f, -0.5f, -1.8f }; // behind/right of the cubes, base on the floor
+        m_Scene.GetRegistry().AddComponent<SkinnedMeshRendererComponent>(
+            arm, SkinnedMeshRendererComponent{
+                SkinnedMesh::CreateSegmentedArm({ 0.0f, 1.0f, 2.0f, 3.0f }, 0.18f, 0.25f),
+                teal });
+        AnimatorComponent animator;
+        animator.SkeletonAsset = skeleton;
+        animator.Clip = wave;
+        animator.Playing = true;
+        animator.Loop = true;
+        m_Scene.GetRegistry().AddComponent<AnimatorComponent>(arm, animator);
+        m_AnimatedArm = arm;
+        PM_INFO("Sandbox: animated arm ready ({} joints, clip '{}', {:.1f}s)",
+                skeleton->GetJointCount(), wave->GetName(), wave->GetDuration());
+
         // Ambient pad on the Music bus: streamed (long-file path),
         // non-spatial (music has no position), Priority 100 so voice
         // stealing can never kill it.
@@ -393,6 +465,7 @@ protected:
         bool spaceWasPressed = m_SpaceWasPressed;
         bool rWasPressed = m_RWasPressed;
         bool mWasPressed = m_MWasPressed;
+        bool aWasPressed = m_AWasPressed;
         m_VWasPressed = Input::IsKeyPressed(KeyCode::V);
         m_TWasPressed = Input::IsKeyPressed(KeyCode::T);
         m_BWasPressed = Input::IsKeyPressed(KeyCode::B);
@@ -401,6 +474,7 @@ protected:
         m_SpaceWasPressed = Input::IsKeyPressed(KeyCode::Space);
         m_RWasPressed = Input::IsKeyPressed(KeyCode::R);
         m_MWasPressed = Input::IsKeyPressed(KeyCode::M);
+        m_AWasPressed = Input::IsKeyPressed(KeyCode::A);
 
         if (!uiWantsKeyboard)
         {
@@ -454,6 +528,15 @@ protected:
             {
                 m_Audio->SetMuted(!m_Audio->IsMuted());
                 PM_INFO("Audio {}", m_Audio->IsMuted() ? "muted" : "unmuted");
+            }
+
+            // Lesson 21: A pauses/resumes the arm (edge-triggered).
+            if (m_AWasPressed && !aWasPressed && m_AnimatedArm.IsValid())
+            {
+                auto& animator = m_Scene.GetRegistry()
+                    .GetComponent<AnimatorComponent>(m_AnimatedArm);
+                animator.Playing = !animator.Playing;
+                PM_INFO("Animation {}", animator.Playing ? "playing" : "paused");
             }
 
             if (m_RWasPressed && !rWasPressed)
@@ -821,9 +904,35 @@ protected:
             ImGui::TextDisabled("Edit the .lua file — it hot-reloads.");
         }
 
-        if (registry.HasComponent<Pink::MeshRendererComponent>(selected))
+        // Lesson 21: playback controls. Scrubbing Time while paused is
+        // the fastest way to SEE keyframe interpolation: drag slowly and
+        // watch the elbow ease through slerp, not snap between keys.
+        // The AnimationSystem re-samples every frame even when paused,
+        // precisely so this slider is live.
+        if (registry.HasComponent<Pink::AnimatorComponent>(selected))
         {
-            auto& surface = registry.GetComponent<Pink::MeshRendererComponent>(selected).Surface;
+            auto& animator = registry.GetComponent<Pink::AnimatorComponent>(selected);
+            ImGui::Separator();
+            ImGui::Text("Animator");
+            if (animator.Clip)
+            {
+                ImGui::Text("Clip: %s (%.1fs)", animator.Clip->GetName().c_str(),
+                            animator.Clip->GetDuration());
+                ImGui::SliderFloat("Time", &animator.Time, 0.0f,
+                                   animator.Clip->GetDuration());
+            }
+            ImGui::Checkbox("Playing (A)", &animator.Playing);
+            ImGui::Checkbox("Loop", &animator.Loop);
+            ImGui::SliderFloat("Speed", &animator.Speed, -2.0f, 2.0f);
+            ImGui::Text("Joints: %zu", animator.SkinningMatrices.size());
+        }
+
+        if (registry.HasComponent<Pink::MeshRendererComponent>(selected) ||
+            registry.HasComponent<Pink::SkinnedMeshRendererComponent>(selected))
+        {
+            auto& surface = registry.HasComponent<Pink::MeshRendererComponent>(selected)
+                ? registry.GetComponent<Pink::MeshRendererComponent>(selected).Surface
+                : registry.GetComponent<Pink::SkinnedMeshRendererComponent>(selected).Surface;
             ImGui::Separator();
             ImGui::Text("Material");
             ImGui::ColorEdit3("Albedo", &surface.Albedo.x);
@@ -988,6 +1097,8 @@ private:
     Pink::PhysicsSystem* m_Physics = nullptr; // Lesson 18 (subsystem)
     Pink::AudioSystem* m_Audio = nullptr;     // Lesson 19 (subsystem)
     Pink::ScriptSystem* m_Scripts = nullptr;  // Lesson 20 (subsystem)
+    Pink::AnimationSystem* m_Animation = nullptr; // Lesson 21 (subsystem)
+    Pink::Entity m_AnimatedArm;               // Lesson 21: A-key target
     Pink::AudioClipId m_ImpactClip = Pink::kInvalidAudioClip;
     Pink::AudioClipId m_ClickClip = Pink::kInvalidAudioClip;
     float m_AudioTime = 0.0f;                 // impact-cooldown clock
@@ -1015,6 +1126,7 @@ private:
     // Lesson 18: edge-trigger flags for the physics toys.
     bool m_SpaceWasPressed = false, m_RWasPressed = false;
     bool m_MWasPressed = false; // Lesson 19: mute toggle
+    bool m_AWasPressed = false; // Lesson 21: animation play/pause
 
     Pink::PerspectiveCamera m_Camera{ 45.0f, 1280.0f / 720.0f, 0.1f, 100.0f };
     Pink::Vec3 m_Target{ 0.0f, 0.0f, 0.0f };
