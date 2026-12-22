@@ -1,4 +1,4 @@
-// PinkHellApp.cpp — M1+M2: FPS shell + ASCII level (2026-12-21).
+// PinkHellApp.cpp — M1-M4: FPS shell, ASCII level, weapon, enemy.
 //
 // Mouse-look/WASD/sprint player with AABB wall sliding in an arena built
 // from PinkHell/assets/maps/arena.txt. Edit the map, restart, level changes.
@@ -20,6 +20,7 @@
 #include "Pink/Renderer/Shader.h"
 #include "Pink/Scene/Components.h"
 #include "Pink/Scene/Scene.h"
+#include "Pink/Scene/Entity.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,16 @@ struct Aabb
 {
     Pink::Vec3 Min;
     Pink::Vec3 Max;
+};
+
+struct Enemy
+{
+    Pink::Entity Body;
+    Pink::Vec3 Position{ 0.0f, 0.0f, 0.0f };
+    int Health = 60;
+    float AttackCooldown = 0.0f;
+    float FlashTimer = 0.0f;
+    bool Alive = true;
 };
 
 bool Overlaps(const Aabb& a, const Aabb& b)
@@ -85,6 +96,12 @@ protected:
         m_Lights->SetSun(sun);
 
         BuildLevel();
+        m_Gun = AddBox("Gun", { 0.0f, -10.0f, 0.0f }, { 0.10f, 0.14f, 0.50f },
+                       { 0.12f, 0.12f, 0.14f }, false);
+        m_Flash = AddBox("MuzzleFlash", { 0.0f, -10.0f, 0.0f }, { 0.16f, 0.16f, 0.16f },
+                         { 1.0f, 0.80f, 0.25f }, false);
+        PM_INFO("Pink Hell M3+M4: Ctrl/click/Space fire, R reload. Health {} Ammo {}/{}",
+                m_PlayerHealth, m_AmmoInMag, m_AmmoReserve);
 
         m_Camera.SetPosition(EyePosition());
         m_Camera.SetYawPitch(m_Yaw, m_Pitch);
@@ -154,8 +171,11 @@ protected:
             m_BobTime += dt * (speed > 3.0f ? 9.0f : 6.5f);
         }
 
+        UpdateCombat(dt);
+        UpdateEnemies(dt);
         m_Camera.SetPosition(EyePosition());
         m_Camera.SetYawPitch(m_Yaw, m_Pitch);
+        UpdateGun(dt);
         m_Scene.Update(dt);
     }
 
@@ -199,7 +219,7 @@ private:
         }
     }
 
-    void AddBox(const std::string& name, Pink::Vec3 pos, Pink::Vec3 scale,
+    Pink::Entity AddBox(const std::string& name, Pink::Vec3 pos, Pink::Vec3 scale,
                 Pink::Vec3 color, bool collider)
     {
         using namespace Pink;
@@ -216,6 +236,175 @@ private:
                 { pos.x - scale.x * 0.5f, 0.0f, pos.z - scale.z * 0.5f },
                 { pos.x + scale.x * 0.5f, scale.y, pos.z + scale.z * 0.5f } });
         }
+        return e;
+    }
+
+
+    float RayVsWalls(Pink::Vec3 origin, Pink::Vec3 dir) const
+    {
+        float best = 1e9f;
+        for (const Aabb& wall : m_Colliders)
+        {
+            float tmin = 0.0f, tmax = 1e9f;
+            const float o[3] = { origin.x, origin.y, origin.z };
+            const float d[3] = { dir.x, dir.y, dir.z };
+            const float lo[3] = { wall.Min.x, 0.0f, wall.Min.z };
+            const float hi[3] = { wall.Max.x, wall.Max.y, wall.Max.z };
+            bool hit = true;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                if (std::abs(d[axis]) < 1e-6f)
+                {
+                    if (o[axis] < lo[axis] || o[axis] > hi[axis]) hit = false;
+                }
+                else
+                {
+                    float t1 = (lo[axis] - o[axis]) / d[axis];
+                    float t2 = (hi[axis] - o[axis]) / d[axis];
+                    if (t1 > t2) std::swap(t1, t2);
+                    tmin = std::max(tmin, t1);
+                    tmax = std::min(tmax, t2);
+                    if (tmin > tmax) hit = false;
+                }
+            }
+            if (hit && tmin > 0.0f)
+                best = std::min(best, tmin);
+        }
+        return best;
+    }
+
+    void Fire()
+    {
+        using namespace Pink;
+        if (m_AmmoInMag <= 0)
+        {
+            PM_INFO("Click! Empty magazine - press R to reload");
+            return;
+        }
+        --m_AmmoInMag;
+        m_RecoilTimer = 0.12f;
+        m_FlashTimer = 0.05f;
+        const Vec3 origin = EyePosition();
+        const Vec3 dir{ std::cos(m_Yaw), 0.0f, std::sin(m_Yaw) };
+        const float wallDist = RayVsWalls(origin, dir);
+        Enemy* hitEnemy = nullptr;
+        float bestDist = wallDist;
+        for (Enemy& enemy : m_Enemies)
+        {
+            if (!enemy.Alive) continue;
+            const Vec3 center{ enemy.Position.x, 1.0f, enemy.Position.z };
+            const Vec3 toCenter = center - origin;
+            const float along = Dot(toCenter, dir);
+            if (along <= 0.0f || along >= bestDist) continue;
+            const Vec3 closest = origin + dir * along;
+            if (Length(center - closest) <= 0.60f)
+            {
+                bestDist = along;
+                hitEnemy = &enemy;
+            }
+        }
+        if (hitEnemy)
+        {
+            hitEnemy->Health -= 20;
+            hitEnemy->FlashTimer = 0.12f;
+            if (hitEnemy->Health <= 0)
+            {
+                hitEnemy->Alive = false;
+                PM_INFO("Enemy killed! Health {} Ammo {}/{}", m_PlayerHealth, m_AmmoInMag, m_AmmoReserve);
+            }
+            else
+                PM_INFO("Hit enemy, {} HP left. Ammo {}/{}", hitEnemy->Health, m_AmmoInMag, m_AmmoReserve);
+        }
+        else
+            PM_INFO("Miss. Ammo {}/{}", m_AmmoInMag, m_AmmoReserve);
+    }
+
+    void UpdateCombat(float dt)
+    {
+        using namespace Pink;
+        m_FireCooldown = std::max(0.0f, m_FireCooldown - dt);
+        m_RecoilTimer = std::max(0.0f, m_RecoilTimer - dt);
+        m_FlashTimer = std::max(0.0f, m_FlashTimer - dt);
+        const bool fireDown = Input::IsKeyPressed(KeyCode::LeftControl) ||
+                              Input::IsKeyPressed(KeyCode::Space) ||
+                              (m_MouseLook && Input::IsMouseButtonPressed(MouseButton::Left));
+        if (fireDown && !m_FireWasDown && m_FireCooldown <= 0.0f)
+        {
+            Fire();
+            m_FireCooldown = 0.35f;
+        }
+        m_FireWasDown = fireDown;
+        if (Input::IsKeyPressed(KeyCode::R) && m_AmmoInMag < 6 && m_AmmoReserve > 0)
+        {
+            const int load = std::min(6 - m_AmmoInMag, m_AmmoReserve);
+            m_AmmoInMag += load;
+            m_AmmoReserve -= load;
+            PM_INFO("Reloaded. Ammo {}/{}", m_AmmoInMag, m_AmmoReserve);
+        }
+    }
+
+    void UpdateEnemies(float dt)
+    {
+        using namespace Pink;
+        for (Enemy& enemy : m_Enemies)
+        {
+            auto& transform = m_Scene.GetRegistry().GetComponent<TransformComponent>(enemy.Body);
+            auto& renderer = m_Scene.GetRegistry().GetComponent<MeshRendererComponent>(enemy.Body);
+            if (!enemy.Alive)
+            {
+                transform.Local.Position = { enemy.Position.x, 0.20f, enemy.Position.z };
+                transform.Local.Scale = { 0.9f, 0.4f, 0.9f };
+                renderer.Surface.Albedo = { 0.35f, 0.05f, 0.05f };
+                continue;
+            }
+            enemy.FlashTimer = std::max(0.0f, enemy.FlashTimer - dt);
+            enemy.AttackCooldown = std::max(0.0f, enemy.AttackCooldown - dt);
+            renderer.Surface.Albedo = enemy.FlashTimer > 0.0f
+                ? Vec3{ 1.0f, 0.9f, 0.9f } : Vec3{ 0.85f, 0.10f, 0.10f };
+
+            const Vec3 toPlayer = m_Player - enemy.Position;
+            const float dist = std::sqrt(toPlayer.x * toPlayer.x + toPlayer.z * toPlayer.z);
+            const Vec3 eye{ enemy.Position.x, 1.4f, enemy.Position.z };
+            const Vec3 dir = dist > 0.001f
+                ? Vec3{ toPlayer.x / dist, 0.0f, toPlayer.z / dist } : Vec3{ 0.0f, 0.0f, 0.0f };
+            const bool seesPlayer = dist < 15.0f && RayVsWalls(eye, dir) > dist;
+            if (seesPlayer && dist > 1.35f)
+            {
+                enemy.Position.x += dir.x * 1.35f * dt;
+                enemy.Position.z += dir.z * 1.35f * dt;
+            }
+            else if (seesPlayer && enemy.AttackCooldown <= 0.0f)
+            {
+                enemy.AttackCooldown = 0.9f;
+                m_PlayerHealth -= 8;
+                PM_INFO("Enemy hits you! Health {}", m_PlayerHealth);
+                if (m_PlayerHealth <= 0)
+                {
+                    PM_INFO("You died. Respawning at spawn.");
+                    m_PlayerHealth = 100;
+                    m_Player = m_Spawn;
+                }
+            }
+            transform.Local.Position = { enemy.Position.x, 0.9f, enemy.Position.z };
+            transform.Local.Rotation = Quat::FromAxisAngle(
+                { 0.0f, 1.0f, 0.0f }, std::atan2(dir.x, dir.z));
+        }
+    }
+
+    void UpdateGun(float)
+    {
+        using namespace Pink;
+        const Vec3 forward{ std::cos(m_Yaw), 0.0f, std::sin(m_Yaw) };
+        const Vec3 right{ -std::sin(m_Yaw), 0.0f, std::cos(m_Yaw) };
+        const float recoil = m_RecoilTimer > 0.0f ? 0.06f : 0.0f;
+        const Vec3 gunPos = EyePosition() + forward * (0.55f - recoil) +
+                            right * 0.20f + Vec3{ 0.0f, -0.20f, 0.0f };
+        auto& gun = m_Scene.GetRegistry().GetComponent<TransformComponent>(m_Gun);
+        gun.Local.Position = gunPos;
+        gun.Local.Rotation = Quat::FromAxisAngle({ 0.0f, 1.0f, 0.0f }, -m_Yaw - 1.5707963f);
+        auto& flash = m_Scene.GetRegistry().GetComponent<TransformComponent>(m_Flash);
+        flash.Local.Position = m_FlashTimer > 0.0f
+            ? gunPos + forward * 0.32f : Vec3{ 0.0f, -10.0f, 0.0f };
     }
 
     void BuildLevel()
@@ -265,11 +454,17 @@ private:
                         break;
                     case 'S':
                         m_Player = { x, 0.0f, z };
+                        m_Spawn = m_Player;
                         break;
                     case 'E':
-                        AddBox("EnemyMarker", { x, 0.9f, z }, { 0.8f, 1.8f, 0.8f },
-                               { 0.85f, 0.10f, 0.10f }, true);
+                    {
+                        Enemy enemy;
+                        enemy.Position = { x, 0.0f, z };
+                        enemy.Body = AddBox("Enemy", { x, 0.9f, z }, { 0.8f, 1.8f, 0.8f },
+                                            { 0.85f, 0.10f, 0.10f }, false);
+                        m_Enemies.push_back(enemy);
                         break;
+                    }
                     case 'H':
                         AddBox("HealthMarker", { x, 0.35f, z }, { 0.55f, 0.55f, 0.55f },
                                { 0.15f, 0.85f, 0.30f }, false);
@@ -318,6 +513,17 @@ private:
     Pink::Ref<Pink::Shader> m_Shader;
     Pink::PerspectiveCamera m_Camera{ 75.0f, 1280.0f / 720.0f, 0.05f, 100.0f };
     std::vector<Aabb> m_Colliders;
+    std::vector<Enemy> m_Enemies;
+    Pink::Entity m_Gun;
+    Pink::Entity m_Flash;
+    Pink::Vec3 m_Spawn{ 0.0f, 0.0f, 0.0f };
+    int m_PlayerHealth = 100;
+    int m_AmmoInMag = 6;
+    int m_AmmoReserve = 30;
+    float m_FireCooldown = 0.0f;
+    float m_RecoilTimer = 0.0f;
+    float m_FlashTimer = 0.0f;
+    bool m_FireWasDown = false;
     Pink::Vec3 m_Player{ 0.0f, 0.0f, 0.0f };
     bool m_MouseLook = true;
     int m_DebugFrames = 0;
