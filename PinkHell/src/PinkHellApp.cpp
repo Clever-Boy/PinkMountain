@@ -89,7 +89,7 @@ protected:
         m_Camera.SetPosition(EyePosition());
         m_Camera.SetYawPitch(m_Yaw, m_Pitch);
         Input::SetMousePosition(640.0f, 360.0f);
-        PM_INFO("Pink Hell M1+M2: W/S move, A/D turn, Q/E strafe, Shift sprint, mouse left/right turn, Esc release mouse, click resume");
+        PM_INFO("Pink Hell M1+M2: Doom controls: mouse X turn, mouse Y forward/back, arrows move/turn, Alt+arrows or ,. strafe, Shift run, Esc release mouse");
     }
 
     void OnUpdate(float deltaTime) override
@@ -105,39 +105,50 @@ protected:
             Input::SetMousePosition(640.0f, 360.0f);
         }
 
-        // Mouse turn by recentering: every frame, how far the cursor
-        // moved from window center becomes yaw, then the cursor snaps
-        // back to center. No capture mode involved — GLFW cursor
-        // capture was not engaging on macOS, so the mouse did nothing.
-        (void)Input::TakeMouseDelta(); // drain callback accumulator
+        // ---- Doom-exact controls (1993) ----
+        // Mouse X: turn in place. Mouse Y: move forward/back.
+        // Arrows: move/turn. Alt+arrows or , . : strafe. Shift: run.
+        // A/D and W/S kept as aliases at Shailesh's request.
+        // Recentering: cursor offset from center each frame is the
+        // mouse motion, then the cursor snaps back to center.
+        (void)Input::TakeMouseDelta();
+        float mouseForward = 0.0f;
         if (m_MouseLook)
         {
             const auto pos = Input::GetMousePosition();
             const float dx = pos.first - 640.0f;
-            constexpr float sensitivity = 0.0022f;
-            m_Yaw += dx * sensitivity;
-            m_Pitch = 0.0f; // Doom-style: horizon locked, no pitch
+            const float dy = pos.second - 360.0f;
+            m_Yaw += dx * 0.0022f;
+            m_Pitch = 0.0f;
+            mouseForward = std::clamp(-dy * 0.012f, -0.35f, 0.35f);
             Input::SetMousePosition(640.0f, 360.0f);
+            if (++m_DebugFrames % 60 == 0)
+                PM_INFO("mouse pos=({:.0f},{:.0f}) dx={:.1f} dy={:.1f} yaw={:.2f}",
+                        pos.first, pos.second, dx, dy, m_Yaw);
         }
-        // Keyboard turn: A/D rotate the view in place (Doom controls).
-        constexpr float turnSpeed = 1.6f; // rad/s
-        if (Input::IsKeyPressed(KeyCode::A) || Input::IsKeyPressed(KeyCode::Left))
+        const bool alt = Input::IsKeyPressed(KeyCode::LeftAlt);
+        constexpr float turnSpeed = 1.6f;
+        if (!alt && (Input::IsKeyPressed(KeyCode::A) || Input::IsKeyPressed(KeyCode::Left)))
             m_Yaw -= turnSpeed * dt;
-        if (Input::IsKeyPressed(KeyCode::D) || Input::IsKeyPressed(KeyCode::Right))
+        if (!alt && (Input::IsKeyPressed(KeyCode::D) || Input::IsKeyPressed(KeyCode::Right)))
             m_Yaw += turnSpeed * dt;
+
         Vec3 wish{ 0.0f, 0.0f, 0.0f };
         const Vec3 forward{ std::cos(m_Yaw), 0.0f, std::sin(m_Yaw) };
         const Vec3 right{ -std::sin(m_Yaw), 0.0f, std::cos(m_Yaw) };
-        if (Input::IsKeyPressed(KeyCode::W)) wish += forward;
-        if (Input::IsKeyPressed(KeyCode::S)) wish -= forward;
-        if (Input::IsKeyPressed(KeyCode::E)) wish += right; // strafe
-        if (Input::IsKeyPressed(KeyCode::Q)) wish -= right;
+        if (Input::IsKeyPressed(KeyCode::Up) || Input::IsKeyPressed(KeyCode::W)) wish += forward;
+        if (Input::IsKeyPressed(KeyCode::Down) || Input::IsKeyPressed(KeyCode::S)) wish -= forward;
+        if (Input::IsKeyPressed(KeyCode::Period) || (alt && Input::IsKeyPressed(KeyCode::Right))) wish += right;
+        if (Input::IsKeyPressed(KeyCode::Comma) || (alt && Input::IsKeyPressed(KeyCode::Left))) wish -= right;
 
-        const bool moving = LengthSq(wish) > 0.0f;
+        const bool moving = LengthSq(wish) > 0.0f || mouseForward != 0.0f;
         if (moving)
         {
             const float speed = Input::IsKeyPressed(KeyCode::LeftShift) ? 4.5f : 2.6f;
-            const Vec3 step = Normalize(wish) * (speed * dt);
+            Vec3 step{ 0.0f, 0.0f, 0.0f };
+            if (LengthSq(wish) > 0.0f)
+                step += Normalize(wish) * (speed * dt);
+            step += forward * mouseForward;
             MoveAxis(step.x, 0.0f);
             MoveAxis(0.0f, step.z);
             m_BobTime += dt * (speed > 3.0f ? 9.0f : 6.5f);
@@ -309,6 +320,7 @@ private:
     std::vector<Aabb> m_Colliders;
     Pink::Vec3 m_Player{ 0.0f, 0.0f, 0.0f };
     bool m_MouseLook = true;
+    int m_DebugFrames = 0;
     float m_Yaw = -1.5707963f; // face -Z (north into the arena)
     float m_Pitch = 0.0f;
     float m_BobTime = 0.0f;
