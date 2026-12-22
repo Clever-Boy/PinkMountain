@@ -89,7 +89,7 @@ protected:
         m_Camera.SetPosition(EyePosition());
         m_Camera.SetYawPitch(m_Yaw, m_Pitch);
         Input::SetCursorCaptured(true);
-        PM_INFO("Pink Hell M1+M2: WASD move, Shift sprint, mouse look, Esc release mouse, click recapture");
+        PM_INFO("Pink Hell M1+M2: WASD move, Shift sprint, mouse left/right turn in place, Esc release mouse, click recapture");
     }
 
     void OnUpdate(float deltaTime) override
@@ -107,10 +107,13 @@ protected:
         if (Input::IsCursorCaptured())
         {
             const auto delta = Input::TakeMouseDelta();
-            constexpr float sensitivity = 0.0016f;
+            // Doom-style look: mouse X turns the player in place.
+            // Mouse Y does NOT move the player and does not pitch the
+            // camera — WASD is the only translation. (Free-look pitch
+            // made featureless walls feel like forward/back dollying.)
+            constexpr float sensitivity = 0.0018f;
             m_Yaw += delta.first * sensitivity;
-            m_Pitch -= delta.second * sensitivity;
-            m_Pitch = std::clamp(m_Pitch, -1.45f, 1.45f);
+            m_Pitch = 0.0f;
         }
         Vec3 wish{ 0.0f, 0.0f, 0.0f };
         const Vec3 forward{ std::cos(m_Yaw), 0.0f, std::sin(m_Yaw) };
