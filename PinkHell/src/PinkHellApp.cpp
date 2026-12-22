@@ -89,7 +89,7 @@ protected:
         m_Camera.SetPosition(EyePosition());
         m_Camera.SetYawPitch(m_Yaw, m_Pitch);
         Input::SetCursorCaptured(true);
-        PM_INFO("Pink Hell M1+M2: WASD move, Shift sprint, mouse left/right turn in place, Esc release mouse, click recapture");
+        PM_INFO("Pink Hell M1+M2: W/S move, A/D turn, Q/E strafe, Shift sprint, mouse or drag to turn, Esc release mouse");
     }
 
     void OnUpdate(float deltaTime) override
@@ -104,24 +104,29 @@ protected:
             Input::SetCursorCaptured(true);
         }
 
-        if (Input::IsCursorCaptured())
+        // Mouse turn: captured mouse, or hold left button and drag.
+        // (Capture alone was not engaging reliably on macOS, leaving
+        // the player unable to look around at all.)
+        const auto delta = Input::TakeMouseDelta();
+        if (Input::IsCursorCaptured() || Input::IsMouseButtonPressed(MouseButton::Left))
         {
-            const auto delta = Input::TakeMouseDelta();
-            // Doom-style look: mouse X turns the player in place.
-            // Mouse Y does NOT move the player and does not pitch the
-            // camera — WASD is the only translation. (Free-look pitch
-            // made featureless walls feel like forward/back dollying.)
-            constexpr float sensitivity = 0.0018f;
+            constexpr float sensitivity = 0.0035f;
             m_Yaw += delta.first * sensitivity;
-            m_Pitch = 0.0f;
+            m_Pitch = 0.0f; // Doom-style: horizon locked, no pitch
         }
+        // Keyboard turn: A/D rotate the view in place (Doom controls).
+        constexpr float turnSpeed = 2.4f; // rad/s
+        if (Input::IsKeyPressed(KeyCode::A) || Input::IsKeyPressed(KeyCode::Left))
+            m_Yaw -= turnSpeed * dt;
+        if (Input::IsKeyPressed(KeyCode::D) || Input::IsKeyPressed(KeyCode::Right))
+            m_Yaw += turnSpeed * dt;
         Vec3 wish{ 0.0f, 0.0f, 0.0f };
         const Vec3 forward{ std::cos(m_Yaw), 0.0f, std::sin(m_Yaw) };
         const Vec3 right{ -std::sin(m_Yaw), 0.0f, std::cos(m_Yaw) };
         if (Input::IsKeyPressed(KeyCode::W)) wish += forward;
         if (Input::IsKeyPressed(KeyCode::S)) wish -= forward;
-        if (Input::IsKeyPressed(KeyCode::D)) wish += right;
-        if (Input::IsKeyPressed(KeyCode::A)) wish -= right;
+        if (Input::IsKeyPressed(KeyCode::E)) wish += right; // strafe
+        if (Input::IsKeyPressed(KeyCode::Q)) wish -= right;
 
         const bool moving = LengthSq(wish) > 0.0f;
         if (moving)
