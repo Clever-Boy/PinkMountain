@@ -39,6 +39,7 @@ public:
     // that polls late still gets every pixel the mouse travelled.
     static void AddMousePosition(float x, float y); // platform layer only
     static std::pair<float, float> TakeMouseDelta();
+    static void SetMousePosition(float x, float y);
 
     // Scroll wheel (Lesson 11): GLFW delivers scroll as events; Input
     // accumulates them and hands the total to whoever asks, once per frame.

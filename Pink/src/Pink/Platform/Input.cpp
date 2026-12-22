@@ -161,6 +161,14 @@ std::pair<float, float> Input::TakeMouseDelta()
     return delta;
 }
 
+void Input::SetMousePosition(float x, float y)
+{
+    glfwSetCursorPos(ActiveGLFWWindow(), x, y);
+    s_LastMousePosition = { x, y };
+    s_HasMousePosition = true;
+    s_MouseDelta = { 0.0f, 0.0f };
+}
+
 void Input::SetCursorCaptured(bool captured)
 {
     // Re-baseline: the first position after capture must not become a

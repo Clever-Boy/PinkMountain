@@ -88,8 +88,8 @@ protected:
 
         m_Camera.SetPosition(EyePosition());
         m_Camera.SetYawPitch(m_Yaw, m_Pitch);
-        Input::SetCursorCaptured(true);
-        PM_INFO("Pink Hell M1+M2: W/S move, A/D turn, Q/E strafe, Shift sprint, mouse or drag to turn, Esc release mouse");
+        Input::SetMousePosition(640.0f, 360.0f);
+        PM_INFO("Pink Hell M1+M2: W/S move, A/D turn, Q/E strafe, Shift sprint, mouse left/right turn, Esc release mouse, click resume");
     }
 
     void OnUpdate(float deltaTime) override
@@ -97,25 +97,30 @@ protected:
         using namespace Pink;
         const float dt = std::min(deltaTime, 0.05f);
 
-        if (Input::IsKeyPressed(KeyCode::Escape) && Input::IsCursorCaptured())
-            Input::SetCursorCaptured(false);
-        if (!Input::IsCursorCaptured() && Input::IsMouseButtonPressed(MouseButton::Left))
+        if (Input::IsKeyPressed(KeyCode::Escape))
+            m_MouseLook = false;
+        if (!m_MouseLook && Input::IsMouseButtonPressed(MouseButton::Left))
         {
-            Input::SetCursorCaptured(true);
+            m_MouseLook = true;
+            Input::SetMousePosition(640.0f, 360.0f);
         }
 
-        // Mouse turn: captured mouse, or hold left button and drag.
-        // (Capture alone was not engaging reliably on macOS, leaving
-        // the player unable to look around at all.)
-        const auto delta = Input::TakeMouseDelta();
-        if (Input::IsCursorCaptured() || Input::IsMouseButtonPressed(MouseButton::Left))
+        // Mouse turn by recentering: every frame, how far the cursor
+        // moved from window center becomes yaw, then the cursor snaps
+        // back to center. No capture mode involved — GLFW cursor
+        // capture was not engaging on macOS, so the mouse did nothing.
+        (void)Input::TakeMouseDelta(); // drain callback accumulator
+        if (m_MouseLook)
         {
-            constexpr float sensitivity = 0.0035f;
-            m_Yaw += delta.first * sensitivity;
+            const auto pos = Input::GetMousePosition();
+            const float dx = pos.first - 640.0f;
+            constexpr float sensitivity = 0.0022f;
+            m_Yaw += dx * sensitivity;
             m_Pitch = 0.0f; // Doom-style: horizon locked, no pitch
+            Input::SetMousePosition(640.0f, 360.0f);
         }
         // Keyboard turn: A/D rotate the view in place (Doom controls).
-        constexpr float turnSpeed = 2.4f; // rad/s
+        constexpr float turnSpeed = 1.6f; // rad/s
         if (Input::IsKeyPressed(KeyCode::A) || Input::IsKeyPressed(KeyCode::Left))
             m_Yaw -= turnSpeed * dt;
         if (Input::IsKeyPressed(KeyCode::D) || Input::IsKeyPressed(KeyCode::Right))
@@ -131,11 +136,11 @@ protected:
         const bool moving = LengthSq(wish) > 0.0f;
         if (moving)
         {
-            const float speed = Input::IsKeyPressed(KeyCode::LeftShift) ? 8.0f : 5.0f;
+            const float speed = Input::IsKeyPressed(KeyCode::LeftShift) ? 4.5f : 2.6f;
             const Vec3 step = Normalize(wish) * (speed * dt);
             MoveAxis(step.x, 0.0f);
             MoveAxis(0.0f, step.z);
-            m_BobTime += dt * (speed > 5.0f ? 11.0f : 8.0f);
+            m_BobTime += dt * (speed > 3.0f ? 9.0f : 6.5f);
         }
 
         m_Camera.SetPosition(EyePosition());
@@ -303,6 +308,7 @@ private:
     Pink::PerspectiveCamera m_Camera{ 75.0f, 1280.0f / 720.0f, 0.05f, 100.0f };
     std::vector<Aabb> m_Colliders;
     Pink::Vec3 m_Player{ 0.0f, 0.0f, 0.0f };
+    bool m_MouseLook = true;
     float m_Yaw = -1.5707963f; // face -Z (north into the arena)
     float m_Pitch = 0.0f;
     float m_BobTime = 0.0f;
