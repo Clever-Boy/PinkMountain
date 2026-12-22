@@ -33,14 +33,15 @@ set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 #   python -m glad --api "gl:core=3.3" --out-path <tmp> c
 # and copy <tmp>/{include,src} over Pink/vendor/glad/.
 
-# --- Dear ImGui 1.91.9b (editor UI — Lesson 17) ---
+# --- Dear ImGui 1.91.9b-docking (editor UI — Lesson 17) ---
 # No CMake target ships in the repo (it's a library, not a project), so we
 # declare the sources here and build the static lib in Pink/CMakeLists.txt.
-# Docking is in master since 1.90 — a runtime flag, not a separate branch.
+# Docking lives in ImGui's separate docking branch, NOT the regular release:
+# the plain v1.91.9b tag has no ImGuiConfigFlags_DockingEnable/DockSpace API.
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG v1.91.9b
+    GIT_TAG v1.91.9b-docking
 )
 
 # --- miniaudio 0.11.25 (audio device, decoding, mixing, 3D — Lesson 19) ---

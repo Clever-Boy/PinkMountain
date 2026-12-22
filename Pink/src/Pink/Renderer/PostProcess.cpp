@@ -4,6 +4,7 @@
 #include "Pink/Renderer/Renderer.h"
 #include "Pink/Renderer/Buffer.h"
 #include "Pink/Core/Assert.h"
+#include "Pink/Core/VirtualFileSystem.h"
 
 #include <algorithm> // std::max
 #include <filesystem>
@@ -51,8 +52,12 @@ void PostProcess::Init(uint32_t width, uint32_t height)
     displaySpec.DepthType = DepthAttachmentType::None;
     m_DisplayFramebuffer = Framebuffer::Create(displaySpec);
 
-    m_BlurShader = Shader::Create("assets/shaders/Blur.glsl");
-    m_CompositeShader = Shader::Create("assets/shaders/Composite.glsl");
+    // Resolve logical paths once: hot-reload timestamps below need the
+    // physical files, not VFS names.
+    m_BlurPath = VirtualFileSystem::Resolve(m_BlurPath).value_or(m_BlurPath).string();
+    m_CompositePath = VirtualFileSystem::Resolve(m_CompositePath).value_or(m_CompositePath).string();
+    m_BlurShader = Shader::Create(m_BlurPath);
+    m_CompositeShader = Shader::Create(m_CompositePath);
     m_BlurWriteTime = std::filesystem::last_write_time(m_BlurPath);
     m_CompositeWriteTime = std::filesystem::last_write_time(m_CompositePath);
 

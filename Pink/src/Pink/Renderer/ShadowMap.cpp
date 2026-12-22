@@ -9,8 +9,7 @@
 namespace Pink {
 
 // ---------------------------------------------------------------------------
-DirectionalShadowMap::DirectionalShadowMap(uint32_t size)
-    : m_Camera(20.0f, 1.0f, 1.0f, 50.0f) // 20-unit ortho box (see lesson math)
+void DirectionalShadowMap::Init(uint32_t size)
 {
     FramebufferSpec spec;
     spec.Width = spec.Height = size;
@@ -80,9 +79,10 @@ static const Vec3 kFaceUps[6] = {
     Vec3{  0.0f, -1.0f,  0.0f }, Vec3{  0.0f, -1.0f,  0.0f },
 };
 
-PointShadowMap::PointShadowMap(uint32_t size, float farPlane)
-    : m_Camera(90.0f, 1.0f, 0.1f, farPlane), m_FarPlane(farPlane)
+void PointShadowMap::Init(uint32_t size, float farPlane)
 {
+    m_FarPlane = farPlane;
+    m_Camera = PerspectiveCamera(90.0f, 1.0f, 0.1f, farPlane);
     FramebufferSpec spec;
     spec.Width = spec.Height = size;
     // Lesson 14: ColorFormats stays empty = depth-only (the Lesson-13

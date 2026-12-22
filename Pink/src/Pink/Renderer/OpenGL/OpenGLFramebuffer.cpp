@@ -124,7 +124,11 @@ void OpenGLFramebuffer::Invalidate()
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-        // No face attached yet — BindFace attaches one per render.
+        // Attach face 0 now so the FBO is complete at creation. BindFace
+        // re-attaches the requested face before each depth pass. An FBO
+        // with no attachments is incomplete, even if a face is coming later.
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_TEXTURE_CUBE_MAP_POSITIVE_X, m_DepthTextureID, 0);
     }
 
     // --- No color attachment? Tell the driver explicitly. Without this,
@@ -136,7 +140,10 @@ void OpenGLFramebuffer::Invalidate()
         glReadBuffer(GL_NONE);
     }
 
-    PM_CORE_ASSERT(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+        PM_CORE_ERROR("Framebuffer status: 0x{:x}", static_cast<uint32_t>(status));
+    PM_CORE_ASSERT(status == GL_FRAMEBUFFER_COMPLETE,
                    "Framebuffer incomplete — check attachment combination");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }

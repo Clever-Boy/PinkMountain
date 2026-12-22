@@ -28,7 +28,12 @@ namespace Pink {
 class PINK_API DirectionalShadowMap
 {
 public:
-    explicit DirectionalShadowMap(uint32_t size = 2048);
+    DirectionalShadowMap() = default;
+
+    // GPU resources are created here, NOT in the constructor: Sandbox owns
+    // shadow maps as members, and member construction happens before the
+    // window/GL context and glad exist. Call from OnStart().
+    void Init(uint32_t size = 2048);
 
     void SetLightDirection(const Vec3& direction); // direction light TRAVELS
     void SetViewportSize(uint32_t width, uint32_t height);
@@ -44,7 +49,7 @@ private:
 
 private:
     Ref<Framebuffer> m_Framebuffer;
-    OrthographicCamera m_Camera; // 20-unit box, aspect 1 — the light's "camera"
+    OrthographicCamera m_Camera{ 20.0f, 1.0f, 1.0f, 50.0f }; // 20-unit box
     Vec3 m_Direction{ 0.0f, -1.0f, 0.0f };
     Mat4 m_LightSpaceMatrix = Mat4::Identity();
     uint32_t m_WindowWidth = 1280, m_WindowHeight = 720;
@@ -57,7 +62,10 @@ private:
 class PINK_API PointShadowMap
 {
 public:
-    PointShadowMap(uint32_t size = 1024, float farPlane = 25.0f);
+    PointShadowMap() = default;
+
+    // See DirectionalShadowMap::Init — call after Renderer::Init().
+    void Init(uint32_t size = 1024, float farPlane = 25.0f);
 
     void SetLightPosition(const Vec3& position);
     void SetViewportSize(uint32_t width, uint32_t height);
@@ -71,9 +79,9 @@ public:
 
 private:
     Ref<Framebuffer> m_Framebuffer;
-    PerspectiveCamera m_Camera; // 90° FOV, aspect 1 — one cubemap face
+    PerspectiveCamera m_Camera{ 90.0f, 1.0f, 0.1f, 25.0f }; // one cubemap face
     Vec3 m_Position{ 0.0f, 0.0f, 0.0f };
-    float m_FarPlane;
+    float m_FarPlane = 25.0f;
     uint32_t m_WindowWidth = 1280, m_WindowHeight = 720;
 };
 

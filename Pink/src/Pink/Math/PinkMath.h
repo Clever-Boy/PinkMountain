@@ -69,7 +69,7 @@ struct Vec4
 };
 
 // ------------------------------------------------------- free functions ---
-inline float Radians(float degrees) { return degrees * (3.14159265358979323846f / 180.0f); }
+inline constexpr float Radians(float degrees) { return degrees * (3.14159265358979323846f / 180.0f); }
 
 inline float Dot(const Vec2& a, const Vec2& b) { return a.x * b.x + a.y * b.y; }
 inline float Dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }

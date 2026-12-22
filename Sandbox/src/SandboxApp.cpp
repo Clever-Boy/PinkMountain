@@ -199,6 +199,12 @@ protected:
         m_PBRWriteTime = std::filesystem::last_write_time(m_PBRPath);
         m_ActiveShader = m_PBRShader; // start on PBR — the lesson's destination
 
+        // Lesson 13 shadow maps: initialize GPU framebuffers only now,
+        // in OnStart(), after the window/context and glad exist. Creating
+        // them in member constructors segfaults through null GL pointers.
+        m_DirShadow.Init(2048);
+        m_PointShadow.Init(1024, 25.0f);
+
         // Lesson 13: the depth shaders (no hot reload needed — they rarely change).
         m_DepthShader = Shader::Create("assets/shaders/Depth.glsl");
         m_DepthCubeShader = Shader::Create("assets/shaders/DepthCube.glsl");
@@ -1115,8 +1121,8 @@ private:
     Pink::Entity m_SelectedEntity; // null = nothing selected
 
     // Lesson 13: the shadow maps.
-    Pink::DirectionalShadowMap m_DirShadow{ 2048 };
-    Pink::PointShadowMap m_PointShadow{ 1024, 25.0f };
+    Pink::DirectionalShadowMap m_DirShadow; // Init() in OnStart (GPU resource)
+    Pink::PointShadowMap m_PointShadow;     // Init() in OnStart (GPU resource)
     Pink::Vec3 m_WarmLightPos{ 0.0f, 0.0f, 0.0f };
     bool m_ShadowsEnabled = true;
     bool m_VWasPressed = false;
