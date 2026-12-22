@@ -76,3 +76,4 @@ FetchContent_MakeAvailable(spdlog glfw imgui miniaudio lua)
 
 add_subdirectory(Pink)
 add_subdirectory(Sandbox)
+add_subdirectory(PinkHell)

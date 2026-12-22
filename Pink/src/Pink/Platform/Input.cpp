@@ -140,5 +140,17 @@ std::pair<float, float> Input::GetMousePosition()
     glfwGetCursorPos(ActiveGLFWWindow(), &x, &y);
     return { static_cast<float>(x), static_cast<float>(y) };
 }
+void Input::SetCursorCaptured(bool captured)
+{
+    glfwSetInputMode(ActiveGLFWWindow(), GLFW_CURSOR,
+                     captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+    if (glfwRawMouseMotionSupported())
+        glfwSetInputMode(ActiveGLFWWindow(), GLFW_RAW_MOUSE_MOTION,
+                         captured ? GLFW_TRUE : GLFW_FALSE);
+}
 
+bool Input::IsCursorCaptured()
+{
+    return glfwGetInputMode(ActiveGLFWWindow(), GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
+}
 }

@@ -29,6 +29,11 @@ public:
     static bool IsMouseButtonPressed(MouseButton button);
     static std::pair<float, float> GetMousePosition(); // pixels, top-left origin
 
+    // FPS mouse capture: hides the cursor and reports unbounded relative
+    // movement through GetMousePosition() deltas (GLFW_CURSOR_DISABLED).
+    static void SetCursorCaptured(bool captured);
+    static bool IsCursorCaptured();
+
     // Scroll wheel (Lesson 11): GLFW delivers scroll as events; Input
     // accumulates them and hands the total to whoever asks, once per frame.
     // TakeScrollOffset() returns the accumulated (x, y) offset and resets it
