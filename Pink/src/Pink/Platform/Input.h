@@ -34,6 +34,12 @@ public:
     static void SetCursorCaptured(bool captured);
     static bool IsCursorCaptured();
 
+    // Accumulated mouse movement since the last call (consume-on-read,
+    // like scroll). Fed by the GLFW cursor-position callback, so a frame
+    // that polls late still gets every pixel the mouse travelled.
+    static void AddMousePosition(float x, float y); // platform layer only
+    static std::pair<float, float> TakeMouseDelta();
+
     // Scroll wheel (Lesson 11): GLFW delivers scroll as events; Input
     // accumulates them and hands the total to whoever asks, once per frame.
     // TakeScrollOffset() returns the accumulated (x, y) offset and resets it
@@ -46,6 +52,9 @@ public:
 private:
     static Window* s_ActiveWindow;
     static std::pair<float, float> s_ScrollOffset;
+    static std::pair<float, float> s_MouseDelta;
+    static std::pair<float, float> s_LastMousePosition;
+    static bool s_HasMousePosition;
     static ::GLFWwindow* ActiveGLFWWindow();
 };
 

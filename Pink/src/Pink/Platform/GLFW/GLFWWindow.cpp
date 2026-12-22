@@ -85,6 +85,11 @@ void GLFWWindow::Init()
         Input::AddScrollOffset(static_cast<float>(xoffset), static_cast<float>(yoffset));
     });
 
+    glfwSetCursorPosCallback(m_Window, [](GLFWwindow* window, double xpos, double ypos) {
+        (void)window;
+        Input::AddMousePosition(static_cast<float>(xpos), static_cast<float>(ypos));
+    });
+
     PM_CORE_INFO("Window created: '{}' ({}x{})", m_Spec.Title, m_Spec.Width, m_Spec.Height);
 }
 

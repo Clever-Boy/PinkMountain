@@ -11,6 +11,9 @@ namespace Pink {
 
 Window* Input::s_ActiveWindow = nullptr;
 std::pair<float, float> Input::s_ScrollOffset{ 0.0f, 0.0f };
+std::pair<float, float> Input::s_MouseDelta{ 0.0f, 0.0f };
+std::pair<float, float> Input::s_LastMousePosition{ 0.0f, 0.0f };
+bool Input::s_HasMousePosition = false;
 
 void Input::SetActiveWindow(Window* window)
 {
@@ -140,8 +143,30 @@ std::pair<float, float> Input::GetMousePosition()
     glfwGetCursorPos(ActiveGLFWWindow(), &x, &y);
     return { static_cast<float>(x), static_cast<float>(y) };
 }
+void Input::AddMousePosition(float x, float y)
+{
+    if (s_HasMousePosition)
+    {
+        s_MouseDelta.first += x - s_LastMousePosition.first;
+        s_MouseDelta.second += y - s_LastMousePosition.second;
+    }
+    s_LastMousePosition = { x, y };
+    s_HasMousePosition = true;
+}
+
+std::pair<float, float> Input::TakeMouseDelta()
+{
+    auto delta = s_MouseDelta;
+    s_MouseDelta = { 0.0f, 0.0f };
+    return delta;
+}
+
 void Input::SetCursorCaptured(bool captured)
 {
+    // Re-baseline: the first position after capture must not become a
+    // giant rotation delta.
+    s_HasMousePosition = false;
+    s_MouseDelta = { 0.0f, 0.0f };
     glfwSetInputMode(ActiveGLFWWindow(), GLFW_CURSOR,
                      captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
     if (glfwRawMouseMotionSupported())

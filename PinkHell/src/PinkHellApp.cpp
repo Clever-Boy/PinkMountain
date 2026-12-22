@@ -89,7 +89,6 @@ protected:
         m_Camera.SetPosition(EyePosition());
         m_Camera.SetYawPitch(m_Yaw, m_Pitch);
         Input::SetCursorCaptured(true);
-        m_LastMouse = Input::GetMousePosition();
         PM_INFO("Pink Hell M1+M2: WASD move, Shift sprint, mouse look, Esc release mouse, click recapture");
     }
 
@@ -103,20 +102,16 @@ protected:
         if (!Input::IsCursorCaptured() && Input::IsMouseButtonPressed(MouseButton::Left))
         {
             Input::SetCursorCaptured(true);
-            m_LastMouse = Input::GetMousePosition();
         }
 
         if (Input::IsCursorCaptured())
         {
-            const auto mouse = Input::GetMousePosition();
-            const float dx = mouse.first - m_LastMouse.first;
-            const float dy = mouse.second - m_LastMouse.second;
-            m_LastMouse = mouse;
-            m_Yaw += dx * 0.0022f;
-            m_Pitch -= dy * 0.0022f;
+            const auto delta = Input::TakeMouseDelta();
+            constexpr float sensitivity = 0.0016f;
+            m_Yaw += delta.first * sensitivity;
+            m_Pitch -= delta.second * sensitivity;
             m_Pitch = std::clamp(m_Pitch, -1.45f, 1.45f);
         }
-
         Vec3 wish{ 0.0f, 0.0f, 0.0f };
         const Vec3 forward{ std::cos(m_Yaw), 0.0f, std::sin(m_Yaw) };
         const Vec3 right{ -std::sin(m_Yaw), 0.0f, std::cos(m_Yaw) };
@@ -303,7 +298,6 @@ private:
     float m_Yaw = -1.5707963f; // face -Z (north into the arena)
     float m_Pitch = 0.0f;
     float m_BobTime = 0.0f;
-    std::pair<float, float> m_LastMouse{ 0.0f, 0.0f };
 };
 
 Pink::Application* Pink::CreateApplication()
