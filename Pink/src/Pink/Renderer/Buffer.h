@@ -53,11 +53,18 @@ struct BufferElement
     uint32_t Size;
     size_t Offset;
     bool Normalized;
+    // Lesson 22: instanced attributes advance once per INSTANCE, not once
+    // per vertex (glVertexAttribDivisor). This one bool is the whole
+    // difference between "draw this quad 1,000 times, each copy reading
+    // its own position" and 1,000 draw calls.
+    bool Instanced = false;
 
     BufferElement() = default;
 
-    BufferElement(ShaderDataType type, const std::string& name, bool normalized = false)
-        : Name(name), Type(type), Size(ShaderDataTypeSize(type)), Offset(0), Normalized(normalized)
+    BufferElement(ShaderDataType type, const std::string& name, bool normalized = false,
+                  bool instanced = false)
+        : Name(name), Type(type), Size(ShaderDataTypeSize(type)), Offset(0),
+          Normalized(normalized), Instanced(instanced)
     {
     }
 
@@ -131,7 +138,14 @@ public:
     virtual void SetLayout(const BufferLayout& layout) = 0;
     virtual const BufferLayout& GetLayout() const = 0;
 
+    // Lesson 22: rewrite (part of) a dynamic buffer. The particle system
+    // re-uploads its instance array every frame through this call.
+    virtual void SetData(const void* data, uint32_t size, uint32_t offset = 0) = 0;
+
     static Ref<VertexBuffer> Create(float* vertices, uint32_t size);
+    // Lesson 22: allocate `size` bytes with NO initial data, marked
+    // dynamic — the buffer you intend to rewrite every frame.
+    static Ref<VertexBuffer> Create(uint32_t size);
 };
 
 class PINK_API IndexBuffer

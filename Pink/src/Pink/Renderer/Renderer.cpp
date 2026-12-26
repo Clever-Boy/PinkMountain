@@ -44,11 +44,30 @@ void Renderer::SetDepthTest(bool enabled)
     s_RendererAPI->SetDepthTest(enabled);
 }
 
+void Renderer::SetBlendMode(BlendMode mode)
+{
+    s_RendererAPI->SetBlendMode(mode);
+}
+
+void Renderer::SetDepthWrite(bool enabled)
+{
+    s_RendererAPI->SetDepthWrite(enabled);
+}
+
 void Renderer::Submit(const Ref<Shader>& shader, const Ref<VertexArray>& vertexArray)
 {
     shader->Bind();
     vertexArray->Bind();
     s_RendererAPI->DrawIndexed(vertexArray);
+}
+
+void Renderer::SubmitInstanced(const Ref<Shader>& shader,
+                               const Ref<VertexArray>& vertexArray,
+                               uint32_t instanceCount)
+{
+    shader->Bind();
+    vertexArray->Bind();
+    s_RendererAPI->DrawIndexedInstanced(vertexArray, instanceCount);
 }
 
 }

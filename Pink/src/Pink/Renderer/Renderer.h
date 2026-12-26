@@ -24,10 +24,18 @@ public:
     static void Clear(); // color + depth, on the currently bound target (depth passes need this too)
     static void OnWindowResize(uint32_t width, uint32_t height);
     static void SetDepthTest(bool enabled); // Lesson 14: post passes run with depth off
+    static void SetBlendMode(BlendMode mode);   // Lesson 22: particles
+    static void SetDepthWrite(bool enabled);    // Lesson 22: particles
 
     // Lesson 9: the one call game code makes per drawable — bind the
     // program, bind the geometry description, issue the draw.
     static void Submit(const Ref<Shader>& shader, const Ref<VertexArray>& vertexArray);
+
+    // Lesson 22: one call, many copies. The VAO must carry an instanced
+    // buffer (divisor-1 attributes) or every copy draws identically.
+    static void SubmitInstanced(const Ref<Shader>& shader,
+                                const Ref<VertexArray>& vertexArray,
+                                uint32_t instanceCount);
 
     static RendererAPIType GetAPI() { return RendererAPI::GetAPI(); }
 

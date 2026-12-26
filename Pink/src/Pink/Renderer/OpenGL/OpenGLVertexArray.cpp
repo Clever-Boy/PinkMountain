@@ -72,6 +72,10 @@ void OpenGLVertexArray::AddVertexBuffer(const Ref<VertexBuffer>& vertexBuffer)
                     element.Normalized ? GL_TRUE : GL_FALSE,
                     layout.GetStride(),
                     reinterpret_cast<const void*>(element.Offset)); // byte offset into each vertex
+                // Lesson 22: divisor 1 = advance once per instance.
+                // Divisor 0 (the default) = advance per vertex, as before.
+                if (element.Instanced)
+                    glVertexAttribDivisor(m_VertexBufferIndex, 1);
                 m_VertexBufferIndex++;
                 break;
             }
@@ -90,9 +94,11 @@ void OpenGLVertexArray::AddVertexBuffer(const Ref<VertexBuffer>& vertexBuffer)
                         element.Normalized ? GL_TRUE : GL_FALSE,
                         layout.GetStride(),
                         reinterpret_cast<const void*>(element.Offset + sizeof(float) * count * i));
+                    // Lesson 22: an instanced matrix needs the divisor on
+                    // EVERY column slot, not just the first.
+                    if (element.Instanced)
+                        glVertexAttribDivisor(m_VertexBufferIndex, 1);
                     m_VertexBufferIndex++;
-                    // (Instanced per-instance matrices would also need
-                    // glVertexAttribDivisor here — a later lesson.)
                 }
                 break;
             }
@@ -112,6 +118,8 @@ void OpenGLVertexArray::AddVertexBuffer(const Ref<VertexBuffer>& vertexBuffer)
                     ShaderDataTypeToOpenGLBaseType(element.Type),
                     layout.GetStride(),
                     reinterpret_cast<const void*>(element.Offset));
+                if (element.Instanced)
+                    glVertexAttribDivisor(m_VertexBufferIndex, 1);
                 m_VertexBufferIndex++;
                 break;
             }

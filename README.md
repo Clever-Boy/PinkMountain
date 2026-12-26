@@ -4,7 +4,7 @@ A modern 3D game engine in **C++20**, built lesson-by-lesson as a learning proje
 Every system is written from scratch and commented with the *why* behind each design
 decision — the goal is understanding, not just a working renderer.
 
-> Status: Lessons 1–21 complete. The engine opens a window, compiles GLSL shaders
+> Status: Lessons 1–22 complete. The engine opens a window, compiles GLSL shaders
 > with hot-reload, and renders three lit cubes on a shadowed floor in HDR —
 > with bloom, exposure, and filmic tone mapping — through an API-agnostic
 > renderer seam (OpenGL backend): cameras (Lesson 11), forward lighting with
@@ -25,7 +25,9 @@ decision — the goal is understanding, not just a working renderer.
 > delivery, and hot reload (Lesson 20) — and animation: a joint
 > skeleton with bind pose + inverse bind matrices, keyframe clips
 > sampled with quaternion slerp, and linear-blend GPU skinning
-> (Lesson 21).
+> (Lesson 21) — and particles: CPU-simulated fixed pools (spawn /
+> integrate / swap-remove) drawn as instanced camera-facing billboards,
+> additive HDR sparks that bloom and sorted alpha smoke (Lesson 22).
 > The cubes fall, bounce, and settle; Space pops the gold cube, R resets,
 > M mutes. The gold cube also hops on its own — that behaviour is a
 > Lua file, not C++.
@@ -55,6 +57,7 @@ decision — the goal is understanding, not just a working renderer.
 | 19 | Audio: miniaudio backend behind a seam, 32-voice pool + priority stealing, Music/SFX/UI buses, positional audio, ECS emitters, physics contact events | `Pink/Audio/AudioTypes.h`, `Audio/AudioSystem.h/.cpp`, `Audio/AudioComponents.h`, `Physics/PhysicsSystem.h` (ContactEvent), `tools/generate_audio.py` (regenerates `Sandbox/assets/audio/*.wav`) |
 | 20 | Scripting: embedded Lua 5.4, per-entity environments, `pink.*` bindings, curated libraries, instruction budget, queued contacts, hot reload | `Pink/Scripting/ScriptSystem.h/.cpp`, `Scripting/ScriptComponents.h`, `Sandbox/assets/scripts/gold_cube.lua` |
 | 21 | Animation: skeletal basics — joint hierarchy, bind pose / inverse bind matrices, keyframe tracks (lerp + quaternion slerp), linear-blend skinning (4 influences, bone palette uniform) | `Pink/Animation/Skeleton.h`, `Animation/AnimationClip.h/.cpp`, `Animation/AnimationSystem.h/.cpp`, `Animation/AnimationComponents.h`, `Pink/Renderer/SkinnedMesh.h/.cpp` |
+| 22 | Particles: CPU/GPU particle systems — fixed-capacity pools, emission accumulator, cone sampling, swap-remove death, dynamic instance buffer (orphaning), instanced billboards (divisor-1 attributes), additive vs sorted-alpha blending, depth test on / write off | `Pink/Particles/ParticleComponents.h`, `Particles/ParticleSystem.h/.cpp`, `Pink/Renderer/Buffer.h` (instanced layout + dynamic buffers), `Sandbox/assets/shaders/Particle.glsl` |
 
 ## Prerequisites
 
@@ -98,7 +101,11 @@ previous version running. Behind the cubes a teal four-joint arm waves
 on a looping 2-second keyframe clip (Lesson 21): **A** pauses/resumes
 it, and selecting "Animated Arm" in the Hierarchy exposes time
 scrubbing, speed (try negative — reverse playback), and loop controls
-in the Inspector. The console logs the active renderer backend plus the GPU
+in the Inspector. A spark fountain (additive, HDR — it blooms) and a
+smoke emitter (alpha-blended, sorted) run beside the cubes (Lesson 22):
+**P** fires a 160-particle burst, and selecting either emitter in the
+Hierarchy exposes rate/lifetime/size sliders plus alive/dropped counts.
+The console logs the active renderer backend plus the GPU
 vendor/renderer/version string.
 **Esc** quits; drag with the mouse to orbit, scroll to zoom (Lesson 11).
 **1** selects Blinn-Phong, **2** selects PBR (Lesson 12); **V** toggles
@@ -134,6 +141,9 @@ Pink/                   # The engine: a static library, namespace Pink::
     Animation/           # Skeleton (joints, bind pose), AnimationClip
                          # (keyframe tracks), AnimationSystem (sample ->
                          # model pose -> skinning palette), AnimatorComponent
+    Particles/           # ParticleEmitterSpec/Component (authoring data),
+                         # ParticleSystem (CPU pool sim + instanced
+                         # billboard draw, additive/alpha blending)
     Renderer/            # Renderer (static facade), RendererAPI (virtual seam),
                          # Shader, Buffer/VertexArray, Texture (abstractions),
                          # Camera, Light, Material, LightManager, Framebuffer,
@@ -159,8 +169,8 @@ namespace PM = Pink; // your files, your choice — the engine doesn't care
 
 ## Roadmap
 
-- Lesson 22: Particles — CPU/GPU particle systems
-- Then: job system, Tracy profiling, capstone demo scene.
+- Lesson 23: Multithreading — job system with work stealing
+- Then: Tracy profiling, capstone demo scene.
 
 ## Acknowledgments
 

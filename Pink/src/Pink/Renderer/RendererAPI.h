@@ -26,6 +26,17 @@ enum class RendererAPIType
 
 class VertexArray; // Lesson 9: the draw call needs the VAO, not a raw count
 
+// Lesson 22: how transparent fragments combine with what is already in
+// the framebuffer. Named by INTENT, not by GL blend factors — the seam
+// rule. Alpha = normal transparency (smoke); Additive = light adds up
+// (sparks, fire, magic) and, crucially, is order-independent.
+enum class BlendMode
+{
+    None = 0,   // opaque: source replaces destination
+    Alpha,      // src.a * src + (1 - src.a) * dst
+    Additive    // src.a * src + dst
+};
+
 class PINK_API RendererAPI
 {
 public:
@@ -43,9 +54,22 @@ public:
     // one function; every backend implements it trivially.
     virtual void SetDepthTest(bool enabled) = 0;
 
+    // Lesson 22: particles. Blend mode + depth WRITE are separate from
+    // depth TEST: a particle must be occluded by the cube in front of it
+    // (test ON) but must not occlude the particle behind it (write OFF),
+    // or transparent quads punch square holes in each other.
+    virtual void SetBlendMode(BlendMode mode) = 0;
+    virtual void SetDepthWrite(bool enabled) = 0;
+
     // Lesson 9: real now. The VAO carries the index buffer, so the default
     // draws the whole mesh; pass indexCount to draw a prefix of it.
     virtual void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount = 0) = 0;
+
+    // Lesson 22: draw the same indexed geometry `instanceCount` times in
+    // ONE call; per-instance attributes (divisor 1) differentiate copies.
+    virtual void DrawIndexedInstanced(const Ref<VertexArray>& vertexArray,
+                                      uint32_t instanceCount,
+                                      uint32_t indexCount = 0) = 0;
 
     static RendererAPIType GetAPI() { return s_API; }
     static Scope<RendererAPI> Create(); // factory — the choke point

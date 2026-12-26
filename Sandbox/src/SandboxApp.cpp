@@ -1,4 +1,4 @@
-// SandboxApp.cpp — the demo client (Lessons 2–21).
+// SandboxApp.cpp — the demo client (Lessons 2–22).
 // The engine owns main() (see Core/EntryPoint.h); this file only describes
 // the application: its window spec, its subsystems, and its per-frame hooks.
 //
@@ -23,6 +23,13 @@
 // sampled with quaternion slerp, linear-blend skinning in the vertex
 // shader. Key A pauses/resumes it; select "Animated Arm" in the
 // Hierarchy to scrub time and speed in the Inspector.
+//
+// Lesson 22 adds particles: an additive spark fountain (HDR colors, so
+// it blooms) and an alpha-blended smoke emitter (sorted back-to-front),
+// both CPU-simulated in fixed pools and drawn as ONE instanced call per
+// emitter. Key P fires a 160-particle burst from the fountain; select
+// either emitter in the Hierarchy to tune rate/lifetime/size live and
+// watch the alive/dropped counters in the Inspector.
 //
 // Lesson 16's spinning CubeGroup is RETIRED today, on purpose: a
 // rigidbody must be a root entity (physics writes world positions into
@@ -57,6 +64,8 @@
 #include "Pink/Scripting/ScriptComponents.h"
 #include "Pink/Animation/AnimationComponents.h"
 #include "Pink/Animation/AnimationSystem.h"
+#include "Pink/Particles/ParticleComponents.h"
+#include "Pink/Particles/ParticleSystem.h"
 #include "Pink/Memory/MemoryService.h"
 
 #include <imgui.h> // Lesson 17: the panels below are client code — the engine
@@ -105,6 +114,11 @@ public:
         // post) — see AnimationSystem.h for the ordering contract.
         m_Animation = &AddSubsystem<Pink::AnimationSystem>();
         m_Animation->SetScene(&m_Scene);
+        // Lesson 22: particles. Priority 197 (after animation, before
+        // post). No GPU work at init — the system builds its shader and
+        // buffers lazily on first Render(), inside the HDR pass.
+        m_Particles = &AddSubsystem<Pink::ParticleSystem>();
+        m_Particles->SetScene(&m_Scene);
         // Lesson 17: the UI layer. Priority 300 (last in, first out) —
         // its init is lazy anyway (see ImGuiLayer.h), so the priority only
         // orders its shutdown relative to the other subsystems.
@@ -378,6 +392,52 @@ protected:
         PM_INFO("Sandbox: animated arm ready ({} joints, clip '{}', {:.1f}s)",
                 skeleton->GetJointCount(), wave->GetName(), wave->GetDuration());
 
+        // --- Lesson 22: two emitters, the two blend modes --------------
+        // Spark fountain: additive + HDR start color (4.0, 2.2, 0.6) —
+        // above the bloom threshold, so fresh sparks glow and cooling
+        // embers stop glowing as the color lerps down. No sorting:
+        // addition commutes.
+        Entity fountain = m_Scene.CreateEntity("Spark Fountain");
+        m_Scene.GetRegistry().GetComponent<TransformComponent>(fountain)
+            .Local.Position = Vec3{ -3.4f, -0.5f, -0.6f };
+        {
+            ParticleEmitterComponent emitter; // defaults ARE the fountain
+            emitter.Spec.MaxParticles = 2048;
+            emitter.Spec.EmissionRate = 220.0f;
+            m_Scene.GetRegistry().AddComponent<ParticleEmitterComponent>(
+                fountain, emitter);
+        }
+        m_SparkFountain = fountain;
+
+        // Smoke: alpha-blended, sorted back-to-front, growing and
+        // fading. Slow rate, long life, big soft billboards — the
+        // opposite corner of the parameter space from sparks, same code.
+        Entity smoke = m_Scene.CreateEntity("Smoke");
+        m_Scene.GetRegistry().GetComponent<TransformComponent>(smoke)
+            .Local.Position = Vec3{ 3.0f, -0.5f, 1.6f };
+        {
+            ParticleEmitterComponent emitter;
+            emitter.Spec.MaxParticles = 512;
+            emitter.Spec.EmissionRate = 14.0f;
+            emitter.Spec.LifetimeMin = 2.4f;
+            emitter.Spec.LifetimeMax = 4.0f;
+            emitter.Spec.SpreadDegrees = 10.0f;
+            emitter.Spec.SpeedMin = 0.45f;
+            emitter.Spec.SpeedMax = 0.75f;
+            emitter.Spec.SpawnRadius = 0.22f;
+            emitter.Spec.Gravity = Vec3{ 0.12f, 0.22f, 0.0f }; // buoyant + drift
+            emitter.Spec.Drag = 0.55f;
+            emitter.Spec.RotationSpeedMax = 0.35f;
+            emitter.Spec.StartColor = Vec4{ 0.32f, 0.33f, 0.36f, 0.34f };
+            emitter.Spec.EndColor = Vec4{ 0.45f, 0.46f, 0.50f, 0.0f };
+            emitter.Spec.StartSize = 0.45f;
+            emitter.Spec.EndSize = 1.55f;
+            emitter.Spec.Blend = BlendMode::Alpha;
+            m_Scene.GetRegistry().AddComponent<ParticleEmitterComponent>(
+                smoke, emitter);
+        }
+        PM_INFO("Sandbox: particle emitters ready (fountain 2048 cap, smoke 512 cap; P = burst)");
+
         // Ambient pad on the Music bus: streamed (long-file path),
         // non-spatial (music has no position), Priority 100 so voice
         // stealing can never kill it.
@@ -472,6 +532,7 @@ protected:
         bool rWasPressed = m_RWasPressed;
         bool mWasPressed = m_MWasPressed;
         bool aWasPressed = m_AWasPressed;
+        bool pWasPressed = m_PWasPressed;
         m_VWasPressed = Input::IsKeyPressed(KeyCode::V);
         m_TWasPressed = Input::IsKeyPressed(KeyCode::T);
         m_BWasPressed = Input::IsKeyPressed(KeyCode::B);
@@ -481,6 +542,7 @@ protected:
         m_RWasPressed = Input::IsKeyPressed(KeyCode::R);
         m_MWasPressed = Input::IsKeyPressed(KeyCode::M);
         m_AWasPressed = Input::IsKeyPressed(KeyCode::A);
+        m_PWasPressed = Input::IsKeyPressed(KeyCode::P);
 
         if (!uiWantsKeyboard)
         {
@@ -543,6 +605,18 @@ protected:
                     .GetComponent<AnimatorComponent>(m_AnimatedArm);
                 animator.Playing = !animator.Playing;
                 PM_INFO("Animation {}", animator.Playing ? "playing" : "paused");
+            }
+
+            // Lesson 22: P = burst. Writing PendingBurst is the whole
+            // API — the system consumes it on its next update. Note the
+            // one-frame delay (subsystems update before the client):
+            // input -> component -> system, never input -> system.
+            if (m_PWasPressed && !pWasPressed && m_SparkFountain.IsValid())
+            {
+                auto& emitter = m_Scene.GetRegistry()
+                    .GetComponent<ParticleEmitterComponent>(m_SparkFountain);
+                emitter.PendingBurst += 160;
+                PM_INFO("Sandbox: particle burst queued (160)");
             }
 
             if (m_RWasPressed && !rWasPressed)
@@ -683,6 +757,23 @@ protected:
         // Lesson 16: one call draws the whole scene — floor, group, cubes.
         // The Scene sets u_Model / u_NormalMatrix / material per entity.
         m_Scene.Render(shader, false);
+
+        // Lesson 22: particles LAST inside the HDR pass — transparent
+        // things draw after opaque, and HDR values must reach the bloom
+        // extract before tone mapping. Billboard basis from the same
+        // yaw/pitch forward the audio listener uses (one convention):
+        // right = forward x worldUp, up = right x forward.
+        {
+            Vec3 forward{
+                std::cos(m_Yaw) * std::cos(m_Pitch),
+                std::sin(m_Pitch),
+                std::sin(m_Yaw) * std::cos(m_Pitch)
+            };
+            Vec3 right = Normalize(Cross(forward, Vec3{ 0.0f, 1.0f, 0.0f }));
+            Vec3 up = Cross(right, forward);
+            m_Particles->Render(m_Camera.GetViewProjectionMatrix(),
+                                m_Camera.GetPosition(), right, up);
+        }
         m_PostProcess->EndScenePass();
 
         // --- Pass 4: post — bloom + tone map + gamma, to the screen --------
@@ -933,6 +1024,30 @@ protected:
             ImGui::Text("Joints: %zu", animator.SkinningMatrices.size());
         }
 
+        // Lesson 22: emitter tuning, live. Rate/lifetime/size write the
+        // spec the system reads every frame; alive/dropped are the
+        // system's outputs — dropped > 0 means the pool budget is the
+        // bottleneck, not the GPU. Burst is the same PendingBurst field
+        // the P key writes.
+        if (registry.HasComponent<Pink::ParticleEmitterComponent>(selected))
+        {
+            auto& emitter = registry.GetComponent<Pink::ParticleEmitterComponent>(selected);
+            ImGui::Separator();
+            ImGui::Text("Particle Emitter (%s)",
+                        emitter.Spec.Blend == Pink::BlendMode::Additive
+                            ? "additive" : "alpha, sorted");
+            ImGui::Checkbox("Emitting", &emitter.Emitting);
+            ImGui::SliderFloat("Emission rate (/s)", &emitter.Spec.EmissionRate, 0.0f, 600.0f);
+            ImGui::SliderFloat("Lifetime max (s)", &emitter.Spec.LifetimeMax, 0.2f, 6.0f);
+            ImGui::SliderFloat("Start size (m)", &emitter.Spec.StartSize, 0.01f, 1.0f);
+            ImGui::SliderFloat("Spread (deg)", &emitter.Spec.SpreadDegrees, 0.0f, 90.0f);
+            if (ImGui::Button("Burst 160 (P)"))
+                emitter.PendingBurst += 160;
+            ImGui::Text("Alive: %u / %u   Dropped: %u",
+                        emitter.AliveCount, emitter.Spec.MaxParticles,
+                        emitter.DroppedCount);
+        }
+
         if (registry.HasComponent<Pink::MeshRendererComponent>(selected) ||
             registry.HasComponent<Pink::SkinnedMeshRendererComponent>(selected))
         {
@@ -1038,6 +1153,7 @@ protected:
         ImGui::Text("FPS: %.1f (%.2f ms)", fps, 1000.0f / fps);
         ImGui::Text("Entities: %u", m_Scene.GetRegistry().GetEntityCount());
         ImGui::Text("Script instances: %zu", m_Scripts->GetInstanceCount());
+        ImGui::Text("Particles alive: %u", m_Particles->GetTotalAliveCount());
         const Pink::Vec3& camPos = m_Camera.GetPosition();
         ImGui::Text("Camera: (%.2f, %.2f, %.2f)", camPos.x, camPos.y, camPos.z);
 
@@ -1105,6 +1221,8 @@ private:
     Pink::ScriptSystem* m_Scripts = nullptr;  // Lesson 20 (subsystem)
     Pink::AnimationSystem* m_Animation = nullptr; // Lesson 21 (subsystem)
     Pink::Entity m_AnimatedArm;               // Lesson 21: A-key target
+    Pink::ParticleSystem* m_Particles = nullptr;  // Lesson 22 (subsystem)
+    Pink::Entity m_SparkFountain;             // Lesson 22: P-key target
     Pink::AudioClipId m_ImpactClip = Pink::kInvalidAudioClip;
     Pink::AudioClipId m_ClickClip = Pink::kInvalidAudioClip;
     float m_AudioTime = 0.0f;                 // impact-cooldown clock
@@ -1133,6 +1251,7 @@ private:
     bool m_SpaceWasPressed = false, m_RWasPressed = false;
     bool m_MWasPressed = false; // Lesson 19: mute toggle
     bool m_AWasPressed = false; // Lesson 21: animation play/pause
+    bool m_PWasPressed = false; // Lesson 22: particle burst
 
     Pink::PerspectiveCamera m_Camera{ 45.0f, 1280.0f / 720.0f, 0.1f, 100.0f };
     Pink::Vec3 m_Target{ 0.0f, 0.0f, 0.0f };

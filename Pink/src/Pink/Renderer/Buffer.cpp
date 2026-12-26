@@ -21,6 +21,19 @@ Ref<VertexBuffer> VertexBuffer::Create(float* vertices, uint32_t size)
     return nullptr;
 }
 
+Ref<VertexBuffer> VertexBuffer::Create(uint32_t size)
+{
+    switch (Renderer::GetAPI())
+    {
+        case RendererAPIType::OpenGL:     return CreateRef<OpenGLVertexBuffer>(size);
+        case RendererAPIType::None:       PM_CORE_ASSERT(false, "RendererAPI::None — no backend selected"); return nullptr;
+        case RendererAPIType::Vulkan:
+        case RendererAPIType::Direct3D12: PM_CORE_ASSERT(false, "Buffer backend not implemented yet"); return nullptr;
+    }
+    PM_CORE_ASSERT(false, "Unknown RendererAPI");
+    return nullptr;
+}
+
 Ref<IndexBuffer> IndexBuffer::Create(uint32_t* indices, uint32_t count)
 {
     switch (Renderer::GetAPI())

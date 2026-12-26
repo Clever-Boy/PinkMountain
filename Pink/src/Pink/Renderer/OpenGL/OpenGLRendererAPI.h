@@ -18,7 +18,12 @@ public:
     void SetClearColor(const Vec4& color) override;
     void Clear() override;
     void SetDepthTest(bool enabled) override; // Lesson 14
+    void SetBlendMode(BlendMode mode) override;   // Lesson 22
+    void SetDepthWrite(bool enabled) override;    // Lesson 22
     void DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount = 0) override; // real since Lesson 9
+    void DrawIndexedInstanced(const Ref<VertexArray>& vertexArray,
+                              uint32_t instanceCount,
+                              uint32_t indexCount = 0) override; // Lesson 22
 };
 
 }

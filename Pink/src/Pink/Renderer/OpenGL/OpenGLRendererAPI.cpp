@@ -53,12 +53,48 @@ void OpenGLRendererAPI::SetDepthTest(bool enabled)
         glDisable(GL_DEPTH_TEST);
 }
 
+void OpenGLRendererAPI::SetBlendMode(BlendMode mode)
+{
+    switch (mode)
+    {
+        case BlendMode::None:
+            glDisable(GL_BLEND);
+            break;
+        case BlendMode::Alpha:
+            glEnable(GL_BLEND);
+            // Premultiplied-style factors are a later refinement; classic
+            // straight-alpha is what the particle shader outputs.
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            break;
+        case BlendMode::Additive:
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+            break;
+    }
+}
+
+void OpenGLRendererAPI::SetDepthWrite(bool enabled)
+{
+    glDepthMask(enabled ? GL_TRUE : GL_FALSE);
+}
+
 void OpenGLRendererAPI::DrawIndexed(const Ref<VertexArray>& vertexArray, uint32_t indexCount)
 {
     // indexCount == 0 means "the whole mesh" — the count lives on the VAO's
     // index buffer, which is exactly where the engine put it in Lesson 9.
     uint32_t count = indexCount ? indexCount : vertexArray->GetIndexBuffer()->GetCount();
     glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, nullptr);
+}
+
+void OpenGLRendererAPI::DrawIndexedInstanced(const Ref<VertexArray>& vertexArray,
+                                             uint32_t instanceCount,
+                                             uint32_t indexCount)
+{
+    if (instanceCount == 0)
+        return; // an empty emitter is not an error; it is Tuesday
+    uint32_t count = indexCount ? indexCount : vertexArray->GetIndexBuffer()->GetCount();
+    glDrawElementsInstanced(GL_TRIANGLES, count, GL_UNSIGNED_INT, nullptr,
+                            static_cast<GLsizei>(instanceCount));
 }
 
 void OpenGLRendererAPI::Shutdown()

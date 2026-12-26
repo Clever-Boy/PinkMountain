@@ -5,6 +5,8 @@
 // ── glad lives ONLY in this .cpp. This is the leak-prevention rule. ──
 #include <glad/gl.h>
 
+#include "Pink/Core/Assert.h"
+
 namespace Pink {
 
 // ---------------------------------------------------------------------------
@@ -12,6 +14,7 @@ namespace Pink {
 // ---------------------------------------------------------------------------
 
 OpenGLVertexBuffer::OpenGLVertexBuffer(float* vertices, uint32_t size)
+    : m_Size(size)
 {
     glGenBuffers(1, &m_RendererID);
     glBindBuffer(GL_ARRAY_BUFFER, m_RendererID);
@@ -20,6 +23,35 @@ OpenGLVertexBuffer::OpenGLVertexBuffer(float* vertices, uint32_t size)
     // GL_STATIC_DRAW is a promise: "written once, read many times." The
     // driver parks the buffer in the fastest VRAM on the strength of it.
     glBufferData(GL_ARRAY_BUFFER, size, vertices, GL_STATIC_DRAW);
+}
+
+// Lesson 22: the dynamic twin. nullptr data = "allocate, don't copy";
+// GL_DYNAMIC_DRAW is the opposite promise from STATIC: "rewritten often,
+// read often" — the driver keeps this in memory the CPU can stream into.
+OpenGLVertexBuffer::OpenGLVertexBuffer(uint32_t size)
+    : m_Size(size)
+{
+    glGenBuffers(1, &m_RendererID);
+    glBindBuffer(GL_ARRAY_BUFFER, m_RendererID);
+    glBufferData(GL_ARRAY_BUFFER, size, nullptr, GL_DYNAMIC_DRAW);
+}
+
+void OpenGLVertexBuffer::SetData(const void* data, uint32_t size, uint32_t offset)
+{
+    // Bounds are an assert, not a clamp: writing past the allocation is a
+    // caller bug, and GL would silently drop it (GL_INVALID_VALUE) while
+    // the screen shows last frame's particles — a miserable debug.
+    PM_CORE_ASSERT(offset + size <= m_Size, "VertexBuffer::SetData past end of buffer");
+    glBindBuffer(GL_ARRAY_BUFFER, m_RendererID);
+    if (offset == 0 && size <= m_Size)
+    {
+        // ORPHANING: re-specifying the storage tells the driver "the old
+        // contents are dead" — it hands us fresh memory instead of making
+        // the CPU wait for the GPU to finish reading last frame's copy.
+        // Skipping this is the classic dynamic-buffer stall.
+        glBufferData(GL_ARRAY_BUFFER, m_Size, nullptr, GL_DYNAMIC_DRAW);
+    }
+    glBufferSubData(GL_ARRAY_BUFFER, offset, size, data);
 }
 
 OpenGLVertexBuffer::~OpenGLVertexBuffer()
