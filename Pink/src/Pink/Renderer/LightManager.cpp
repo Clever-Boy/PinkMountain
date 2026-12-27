@@ -56,7 +56,8 @@ void LightManager::UploadToShader(Shader& shader)
         shader.SetFloat(base + ".Range", l.Range);
     }
 
-    shader.SetInt("u_NumSpotLights", static_cast<int>(m_SpotLights.size()));
+    if (shader.HasUniform("u_NumSpotLights"))
+        shader.SetInt("u_NumSpotLights", static_cast<int>(m_SpotLights.size()));
     // Spot upload is YOUR build task: the GLSL struct is declared, the C++
     // struct exists, the loop is missing. Mirror the point-light loop above
     // with fields .Position/.Direction/.Color/.Intensity/.Range/.InnerCos/.OuterCos.

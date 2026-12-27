@@ -28,6 +28,7 @@ public:
 
     virtual const std::string& GetName() const override { return m_Name; }
 
+    virtual bool HasUniform(const std::string& name) override;
     virtual void SetInt(const std::string& name, int value) override;
     virtual void SetFloat(const std::string& name, float value) override;
     virtual void SetFloat3(const std::string& name, const Vec3& value) override;

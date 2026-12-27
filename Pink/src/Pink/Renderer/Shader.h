@@ -29,6 +29,10 @@ public:
 
     virtual const std::string& GetName() const = 0;
 
+    // Optional uniforms (e.g. PBR params on the Phong shader) can be
+    // probed without triggering the missing-uniform warning.
+    virtual bool HasUniform(const std::string& name) = 0;
+
     virtual void SetInt(const std::string& name, int value) = 0;
     virtual void SetFloat(const std::string& name, float value) = 0;
     virtual void SetFloat3(const std::string& name, const Vec3& value) = 0;

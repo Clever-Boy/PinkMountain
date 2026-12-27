@@ -168,6 +168,16 @@ void OpenGLShader::Reload()
 void OpenGLShader::Bind() const   { glUseProgram(m_RendererID); }
 void OpenGLShader::Unbind() const { glUseProgram(0); }
 
+bool OpenGLShader::HasUniform(const std::string& name)
+{
+    auto it = m_UniformLocationCache.find(name);
+    if (it != m_UniformLocationCache.end())
+        return it->second != -1;
+    int location = glGetUniformLocation(m_RendererID, name.c_str());
+    m_UniformLocationCache[name] = location;
+    return location != -1;
+}
+
 int OpenGLShader::GetUniformLocation(const std::string& name)
 {
     // glGetUniformLocation does a string lookup in the driver — every call.
